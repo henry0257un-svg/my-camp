@@ -11,7 +11,7 @@ self.addEventListener('push', event => {
   let payload = {
     title: '⛺ Secret Base 秘密基地',
     body: '基地裡有新的互動通知！',
-    url: '/'
+    url: './'
   };
 
   if (event.data) {
@@ -25,17 +25,17 @@ self.addEventListener('push', event => {
   event.waitUntil(
     self.registration.showNotification(payload.title, {
       body: payload.body,
-      icon: '/icon-tent.svg',
-      badge: '/icon-tent.svg',
+      icon: './icon-192.png',
+      badge: './icon-192.png',
       vibrate: [120, 60, 120],
-      data: { url: payload.url || '/' }
+      data: { url: payload.url || './' }
     })
   );
 });
 
 self.addEventListener('notificationclick', event => {
   event.notification.close();
-  const targetUrl = (event.notification.data && event.notification.data.url) || '/';
+  const targetUrl = (event.notification.data && event.notification.data.url) || './';
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(clientList => {
       for (const client of clientList) {
