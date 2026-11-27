@@ -1,0 +1,18 @@
+{
+  "name": "Secret Base 秘密基地",
+  "short_name": "秘密基地",
+  "description": "早上有鳥有花、深夜怪奇物語風格的像素小帳篷秘密基地，內建帳號、實體物件互動、語音視訊與背景推播通知。",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0b0710",
+  "theme_color": "#120d1d",
+  "orientation": "any",
+  "icons": [
+    {
+      "src": "icon-tent.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
