@@ -247,17 +247,8 @@
             </button>
 
             <div class="pt-3 border-t border-dashed border-[#4c436b]">
-              <div class="text-[11px] text-[#aba2c4] mb-2 text-center">快速體驗示範玩家（互相切換可收到對方的通知）</div>
-              <div class="grid grid-cols-2 gap-2">
-                <button type="button" data-demo-login="@ayu_photo" class="p-2.5 bg-[#231932] hover:bg-[#312247] text-left rpg-btn-ghost">
-                  <div class="text-xs font-bold text-[#fde68a]">🧑‍🎨 阿宇</div>
-                  <div class="text-[10px] text-[#aba2c4]">@ayu_photo · 3 間基地</div>
-                </button>
-                <button type="button" data-demo-login="@xiaoqing" class="p-2.5 bg-[#231932] hover:bg-[#312247] text-left rpg-btn-ghost">
-                  <div class="text-xs font-bold text-[#f9a8d4]">🌷 小晴</div>
-                  <div class="text-[10px] text-[#aba2c4]">@xiaoqing · 2 間基地</div>
-                </button>
-              </div>
+              <div class="text-[11px] text-[#aba2c4] mb-2 text-center">已保存的所有帳號（一鍵快速切換或以帳密登入）</div>
+              <div id="saved-accounts-grid" class="grid grid-cols-2 gap-2 max-h-36 overflow-y-auto custom-scroll"></div>
             </div>
           </form>
 
@@ -328,6 +319,12 @@
           <span>🎙️</span>
           <span>語音視訊房</span>
           <span id="voice-live-dot" class="hidden w-2 h-2 rounded-full bg-[#fde047] pulse-dot"></span>
+        </button>
+
+        <button id="btn-open-friends" type="button" class="relative rpg-btn-ghost px-2 py-1.5 text-xs flex items-center gap-1" title="好友管理（查看所有好友與在線狀態）">
+          <span>👥</span>
+          <span class="hidden md:inline text-[11px]">好友</span>
+          <span id="friends-online-badge" class="bg-[#10b981] text-[#052014] text-[9px] font-black px-1 rounded-sm leading-tight">2</span>
         </button>
 
         <button id="btn-open-notifs" type="button" class="relative rpg-btn-ghost px-2 py-1.5 text-xs flex items-center gap-1" title="通知中心與提醒事項">
@@ -519,19 +516,21 @@
           {
             handle: '@ayu_photo', password: '1234', name: '阿宇', avatar: '🧑‍🎨',
             bio: '白天拍花拍鳥、晚上躲帳篷開語音防怪物',
+            online: true, lastSeen: '剛剛',
             friends: [
-              { handle: '@xiaoqing', name: '小晴', avatar: '🌷', tag: '攝影旅伴' },
-              { handle: '@azhe_dir', name: '阿哲', avatar: '🎬', tag: '拍片導演' },
-              { handle: '@kevin_sfx', name: '凱文', avatar: '🎧', tag: '收音後製' },
-              { handle: '@mina_art', name: '米娜', avatar: '📸', tag: '美術製片' }
+              { handle: '@xiaoqing', name: '小晴', avatar: '🌷', tag: '攝影旅伴', online: true, statusText: '在「週末小窩」喝熱可可' },
+              { handle: '@azhe_dir', name: '阿哲', avatar: '🎬', tag: '拍片導演', online: true, statusText: '在「期末拍片基地」剪片中' },
+              { handle: '@kevin_sfx', name: '凱文', avatar: '🎧', tag: '收音後製', online: false, statusText: '35 分鐘前上線' },
+              { handle: '@mina_art', name: '米娜', avatar: '📸', tag: '美術製片', online: false, statusText: '2 小時前上線' }
             ]
           },
           {
             handle: '@xiaoqing', password: '1234', name: '小晴', avatar: '🌷',
             bio: '咖啡廳口袋名單收集狂',
+            online: true, lastSeen: '剛剛',
             friends: [
-              { handle: '@ayu_photo', name: '阿宇', avatar: '🧑‍🎨', tag: '週末小窩夥伴' },
-              { handle: '@mina_art', name: '米娜', avatar: '📸', tag: '逛展朋友' }
+              { handle: '@ayu_photo', name: '阿宇', avatar: '🧑‍🎨', tag: '週末小窩夥伴', online: true, statusText: '在「週末小窩」帳篷裡' },
+              { handle: '@mina_art', name: '米娜', avatar: '📸', tag: '逛展朋友', online: false, statusText: '2 小時前上線' }
             ]
           }
         ],
@@ -868,6 +867,7 @@
 
     // Transient UI State
     let regSelectedAvatar = AVATAR_CHOICES[0];
+    let friendFilter = 'all';
     let mapNearbyOnly = false;
     let calendarTab = 'poll';
     let pollTab = 'vote';
@@ -1081,6 +1081,24 @@
       setTimeout(() => { el.style.opacity = '0'; setTimeout(() => el.remove(), 300); }, 2600);
     }
 
+
+    function renderSavedAccountsGrid() {
+      const grid = document.getElementById('saved-accounts-grid');
+      if (!grid) return;
+      grid.innerHTML = state.accounts.map(acc => {
+        const cnt = state.bases.filter(b => (b.memberHandles && b.memberHandles.includes(acc.handle)) || b.members.includes(acc.name)).length;
+        return `
+          <button type="button" data-quick-login="${escapeHtml(acc.handle)}" class="p-2 bg-[#231932] hover:bg-[#312247] text-left rpg-btn-ghost">
+            <div class="text-xs font-bold text-[#fde68a] truncate">${acc.avatar} ${escapeHtml(acc.name)}</div>
+            <div class="text-[10px] text-[#aba2c4] truncate">${escapeHtml(acc.handle)} · ${cnt} 基地</div>
+          </button>
+        `;
+      }).join('');
+      grid.querySelectorAll('[data-quick-login]').forEach(btn => {
+        btn.addEventListener('click', () => loginAs(btn.dataset.quickLogin));
+      });
+    }
+
     function renderAuthAvatars() {
       const wrap = document.getElementById('reg-avatar-picker');
       wrap.innerHTML = AVATAR_CHOICES.map(av => `<button type="button" data-pick-avatar="${av}" class="w-9 h-9 rounded text-lg flex items-center justify-center border-2 transition ${regSelectedAvatar === av ? 'bg-[#e11d48] border-[#fda4af] scale-105' : 'bg-[#120d1d] border-[#4c436b] hover:border-[#e6a84c]'}">${av}</button>`).join('');
@@ -1106,7 +1124,7 @@
     }
     function loginAs(handle) {
       const acc = state.accounts.find(a => a.handle === handle); if (!acc) return;
-      state.currentUserHandle = acc.handle;
+      acc.online = true; acc.lastSeen = '剛剛'; state.currentUserHandle = acc.handle;
       const myBases = getUserBases(); if (myBases.length > 0) state.activeBaseId = myBases[0].id;
       state.playerPos = { x: 47, y: 68 };
       savePersistedData(); syncSessionView();
@@ -1123,7 +1141,7 @@
     function syncSessionView() {
       const user = getCurrentUser(), auth = document.getElementById('auth-screen'), shell = document.getElementById('app-shell');
       applyTimePhaseVisuals();
-      if (!user) { auth.classList.remove('hidden'); shell.classList.add('hidden'); renderAuthAvatars(); }
+      if (!user) { auth.classList.remove('hidden'); shell.classList.add('hidden'); renderAuthAvatars(); renderSavedAccountsGrid(); }
       else { auth.classList.add('hidden'); shell.classList.remove('hidden'); renderRoom(); startAmbientParticles(); }
     }
 
@@ -1142,6 +1160,9 @@
       document.getElementById('header-user-avatar').textContent = user.avatar;
       document.getElementById('header-user-name').textContent = user.name;
       document.getElementById('header-friend-count').textContent = `${user.friends.length} 位好友`;
+      const onlineCount = user.friends.filter(f => isFriendOnline(f)).length;
+      const fob = document.getElementById('friends-online-badge');
+      if (fob) fob.textContent = onlineCount;
 
       const unreadNotifs = getUnreadNotifCount(base);
       const nb = document.getElementById('notif-unread-badge');
@@ -1272,6 +1293,7 @@
       else if (t === 'notifs') renderNotifsModal(body);
       else if (t === 'bases') renderBasesModal(body);
       else if (t === 'account') renderAccountModal(body);
+      else if (t === 'friends') renderFriendsModal(body);
       else if (t === 'store') renderStoreModal(body);
       else if (t === 'stickies') renderStickiesModal(body);
       else if (t === 'desk-note') renderDeskNoteModal(body);
@@ -1705,6 +1727,158 @@
       });
     }
 
+
+    function isFriendOnline(f) {
+      const acc = state.accounts.find(a => a.handle === f.handle);
+      if (acc && typeof acc.online === 'boolean') return acc.online;
+      return Boolean(f.online);
+    }
+
+    function renderFriendsModal(body) {
+      const user = getCurrentUser();
+      const base = getBase();
+      const enriched = user.friends.map(f => {
+        const acc = state.accounts.find(a => a.handle === f.handle);
+        const online = isFriendOnline(f);
+        return {
+          handle: f.handle,
+          name: (acc && acc.name) || f.name,
+          avatar: (acc && acc.avatar) || f.avatar || '🙂',
+          tag: f.tag || '好友',
+          online,
+          statusText: f.statusText || (online ? '在線中' : '離線'),
+          inBase: base.members.includes((acc && acc.name) || f.name)
+        };
+      });
+
+      const onlineList = enriched.filter(f => f.online);
+      const offlineList = enriched.filter(f => !f.online);
+      const shown = friendFilter === 'online' ? onlineList : friendFilter === 'offline' ? offlineList : [...onlineList, ...offlineList];
+
+      // Other registered accounts not yet added as friends
+      const discoverable = state.accounts.filter(a => a.handle !== user.handle && !user.friends.some(f => f.handle === a.handle));
+
+      body.innerHTML = `
+        <div class="space-y-4">
+          <!-- Presence Summary & Filter Tabs -->
+          <div class="flex flex-wrap items-center justify-between gap-2 bg-[#1c182e] border border-[#4c436b] rounded p-3">
+            <div class="text-xs text-[#fef3dc] flex items-center gap-3">
+              <span class="inline-flex items-center gap-1.5 text-[#34d399] font-bold"><span class="w-2 h-2 rounded-full bg-[#34d399] pulse-dot"></span>在線 ${onlineList.length} 人</span>
+              <span class="inline-flex items-center gap-1.5 text-[#94a3b8]"><span class="w-2 h-2 rounded-full bg-[#64748b]"></span>離線 ${offlineList.length} 人</span>
+              <span class="text-[#aba2c4]">共 ${enriched.length} 位</span>
+            </div>
+            <div class="flex gap-1 text-[11px]">
+              <button type="button" data-ffilter="all" class="px-2.5 py-1 rounded ${friendFilter === 'all' ? 'bg-[#d97706] text-[#140e06] font-bold' : 'rpg-btn-ghost'}">全部</button>
+              <button type="button" data-ffilter="online" class="px-2.5 py-1 rounded ${friendFilter === 'online' ? 'bg-[#10b981] text-[#052014] font-bold' : 'rpg-btn-ghost'}">🟢 在線</button>
+              <button type="button" data-ffilter="offline" class="px-2.5 py-1 rounded ${friendFilter === 'offline' ? 'bg-[#475569] text-white font-bold' : 'rpg-btn-ghost'}">⚫ 離線</button>
+            </div>
+          </div>
+
+          <!-- Friend Cards -->
+          <div class="space-y-2 max-h-64 overflow-y-auto custom-scroll pr-1">
+            ${shown.map(f => `
+              <div class="bg-[#1c182e] border-2 ${f.online ? 'border-[#10b981]/60' : 'border-[#3d3557]'} rounded p-3 flex items-center justify-between gap-3">
+                <div class="flex items-center gap-3 min-w-0">
+                  <div class="relative shrink-0">
+                    <div class="w-10 h-10 rounded bg-[#282142] border border-[#5a4e7d] flex items-center justify-center text-xl">${f.avatar}</div>
+                    <span class="absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full border-2 border-[#1c182e] ${f.online ? 'bg-[#22c55e]' : 'bg-[#64748b]'}" title="${f.online ? '在線中' : '離線'}"></span>
+                  </div>
+                  <div class="min-w-0">
+                    <div class="flex items-center gap-1.5 flex-wrap">
+                      <span class="font-bold text-sm text-[#fef3dc] truncate">${escapeHtml(f.name)}</span>
+                      <span class="text-[10px] text-[#aba2c4]">${escapeHtml(f.handle)}</span>
+                      <span class="text-[10px] px-1.5 py-0.5 rounded-sm ${f.online ? 'bg-[#064e3b] text-[#6ee7b7]' : 'bg-[#1e293b] text-[#94a3b8]'}">${f.online ? '🟢 在線' : '⚫ 離線'}</span>
+                    </div>
+                    <div class="text-[11px] text-[#aba2c4] mt-0.5 truncate">${escapeHtml(f.tag)} · ${escapeHtml(f.statusText)}</div>
+                  </div>
+                </div>
+                <div class="flex items-center gap-1.5 shrink-0">
+                  ${f.inBase
+                    ? '<span class="text-[10px] bg-[#2a2244] border border-[#e6a84c] text-[#fde68a] px-2 py-1 rounded">已在此基地</span>'
+                    : `<button type="button" data-fm-invite="${escapeHtml(f.name)}" data-fm-handle="${escapeHtml(f.handle)}" class="text-[11px] px-2.5 py-1 rounded bg-[#065f46] hover:bg-[#047857] text-[#a7f3d0] border border-[#34d399] font-bold">邀進基地</button>`}
+                  <button type="button" data-fm-remove="${escapeHtml(f.handle)}" class="text-xs px-2 py-1 rounded bg-rose-950/70 hover:bg-rose-900 text-rose-300 border border-rose-500/40" title="移除好友">✕</button>
+                </div>
+              </div>
+            `).join('') || '<div class="text-xs text-[#aba2c4] text-center py-6">這個分類目前沒有好友</div>'}
+          </div>
+
+          <!-- Quick Add Other Saved Accounts -->
+          ${discoverable.length ? `
+            <div class="bg-[#211c38] border border-[#5a4e7d] rounded p-3 space-y-2">
+              <div class="text-xs font-bold text-[#fde68a]">✨ 平台已註冊帳號（點一下加好友）</div>
+              <div class="flex flex-wrap gap-2">
+                ${discoverable.map(a => `
+                  <button type="button" data-fm-quickadd="${escapeHtml(a.handle)}" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded text-xs rpg-btn-ghost">
+                    <span>${a.avatar}</span>
+                    <span>${escapeHtml(a.name)}</span>
+                    <span class="text-[10px] text-[#aba2c4]">${escapeHtml(a.handle)}</span>
+                    <span class="text-[#34d399] font-bold">＋</span>
+                  </button>
+                `).join('')}
+              </div>
+            </div>
+          ` : ''}
+
+          <!-- Add Friend by Handle Form -->
+          <form id="fm-add-form" class="bg-[#1c182e] border border-[#4c436b] rounded p-3.5 space-y-2">
+            <div class="text-xs font-bold text-[#fde68a]">➕ 透過帳號 ID 新增好友</div>
+            <div class="flex flex-col sm:flex-row gap-2">
+              <input id="fm-handle-input" type="text" required placeholder="輸入好友暱稱或 @帳號ID" class="flex-1 text-sm bg-[#0f0d1a] border border-[#5a4e7d] text-[#fef3dc] rounded px-3 py-1.5" />
+              <input id="fm-tag-input" type="text" placeholder="備註（例：大學同學）" class="sm:w-36 text-sm bg-[#0f0d1a] border border-[#5a4e7d] text-[#fef3dc] rounded px-3 py-1.5" />
+              <button type="submit" class="px-4 py-1.5 bg-[#d97706] text-[#140e06] text-xs font-bold rpg-btn">加好友</button>
+            </div>
+          </form>
+        </div>
+      `;
+
+      body.querySelectorAll('[data-ffilter]').forEach(btn => btn.addEventListener('click', () => {
+        friendFilter = btn.dataset.ffilter;
+        renderActiveModal();
+      }));
+
+      body.querySelectorAll('[data-fm-invite]').forEach(btn => btn.addEventListener('click', () => {
+        const name = btn.dataset.fmInvite, handle = btn.dataset.fmHandle;
+        if (base.members.includes(name)) return;
+        base.members.push(name);
+        if (handle && base.memberHandles && !base.memberHandles.includes(handle)) base.memberHandles.push(handle);
+        base.type = `${base.members.length} 人共享基地`;
+        pushBaseActivity(base, user.name, '🤝', `邀請了 ${name} 加入「${base.name}」`, true);
+        renderActiveModal();
+        showToast(`已邀請 ${name} 加入「${base.name}」！`);
+      }));
+
+      body.querySelectorAll('[data-fm-remove]').forEach(btn => btn.addEventListener('click', () => {
+        const h = btn.dataset.fmRemove;
+        user.friends = user.friends.filter(f => f.handle !== h);
+        savePersistedData(); renderRoom(); renderActiveModal();
+        showToast('已從好友名單移除');
+      }));
+
+      body.querySelectorAll('[data-fm-quickadd]').forEach(btn => btn.addEventListener('click', () => {
+        const acc = state.accounts.find(a => a.handle === btn.dataset.fmQuickadd);
+        if (!acc) return;
+        user.friends.push({ handle: acc.handle, name: acc.name, avatar: acc.avatar, tag: '平台好友', online: Boolean(acc.online), statusText: acc.online ? '在線中' : '離線' });
+        savePersistedData(); renderRoom(); renderActiveModal();
+        showToast(`已將 ${acc.name} 加為好友！`);
+      }));
+
+      document.getElementById('fm-add-form').addEventListener('submit', e => {
+        e.preventDefault();
+        const raw = document.getElementById('fm-handle-input').value.trim();
+        const tag = document.getElementById('fm-tag-input').value.trim() || '好友';
+        if (!raw) return;
+        const norm = normalizeHandle(raw);
+        if (norm === user.handle) { showToast('不能加自己為好友喔！'); return; }
+        if (user.friends.some(f => f.handle === norm || f.name === raw)) { showToast('已經在好友名單中了'); return; }
+        const matched = state.accounts.find(a => a.handle === norm || a.name === raw);
+        user.friends.push(matched
+          ? { handle: matched.handle, name: matched.name, avatar: matched.avatar, tag, online: Boolean(matched.online), statusText: matched.online ? '在線中' : '離線' }
+          : { handle: norm, name: raw.replace(/^@/, ''), avatar: '🙂', tag, online: false, statusText: '離線' });
+        savePersistedData(); renderRoom(); renderActiveModal();
+        showToast('已新增好友！');
+      });
+    }
+
     function renderAccountModal(body) {
       const user = getCurrentUser(), otherAccounts = state.accounts.filter(a => a.handle !== user.handle);
       body.innerHTML = `
@@ -1960,7 +2134,7 @@
       const name = document.getElementById('reg-name').value.trim(), handle = normalizeHandle(document.getElementById('reg-handle').value), password = document.getElementById('reg-password').value;
       if (!name || !handle || password.length < 4) { setAuthError('請完整填寫資料'); return; }
       if (state.accounts.some(a => a.handle === handle)) { setAuthError(`帳號 ${handle} 已被註冊`); return; }
-      state.accounts.push({ handle, password, name, avatar: regSelectedAvatar, bio: '新住戶', friends: [{ handle: '@ayu_photo', name: '阿宇', avatar: '🧑‍🎨', tag: '好友' }] });
+      state.accounts.push({ handle, password, name, avatar: regSelectedAvatar, bio: '新住戶', online: true, lastSeen: '剛剛', friends: [{ handle: '@ayu_photo', name: '阿宇', avatar: '🧑‍🎨', tag: '好友', online: true, statusText: '在「週末小窩」帳篷裡' }, { handle: '@xiaoqing', name: '小晴', avatar: '🌷', tag: '好友', online: true, statusText: '在線中' }] });
       const b = { id: 'base-' + Date.now(), name: `${name} 的小帳篷`, icon: '⛺', type: '私人基地', memberHandles: [handle], members: [name], memberStatus: {}, tools: ['calendar', 'map', 'focus', 'poll', 'ledger'], deskNote: { author: name, text: '直接點擊帳篷裡的睡袋、木箱桌、煤油燈、背包或布牆！' }, stickies: [], album: [], notifications: [], unreadChat: 0, chats: [{ id: 'ch-' + Date.now(), sender: name, time: '剛剛', text: '搭起了我的第一座秘密帳篷！' }], calendarPolls: [], calendarEvents: [], places: [], expenses: [], polls: [], focusPeers: [], files: [], gear: [], whiteboard: { cards: [], strokes: [] } };
       state.bases.push(b); state.activeBaseId = b.id; setAuthError(''); loginAs(handle);
     });
@@ -1971,6 +2145,7 @@
     });
 
     document.getElementById('btn-open-voice').addEventListener('click', () => openToolById('focus'));
+    document.getElementById('btn-open-friends').addEventListener('click', () => openModal('friends', '👥', '好友管理中心', '查看所有好友、即時在線狀態並邀請進帳篷'));
     document.getElementById('btn-open-notifs').addEventListener('click', () => openModal('notifs', '🔔', '通知中心與提醒事項', `${getBase().name}・對方互動即時推播`));
     document.getElementById('btn-toggle-hints').addEventListener('click', () => { state.showHints = !state.showHints; renderRoom(); showToast(state.showHints ? '✨ 已標出所有物品輪廓' : '已隱藏輪廓線'); });
     document.getElementById('room-desk-note').addEventListener('click', () => openModal('desk-note', '💌', '桌上留言', getBase().name));
@@ -2005,7 +2180,6 @@
     setInterval(() => { if (state.timeMode === 'auto') applyTimePhaseVisuals(); }, 60000);
 
     
-    // Production PWA Service Worker Registration
     if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
       window.addEventListener('load', () => {
         navigator.serviceWorker.register('./sw.js').catch(() => {});
