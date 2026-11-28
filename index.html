@@ -1133,7 +1133,7 @@
       if (myBases.length > 0) { state.activeBaseId = myBases[0].id; return myBases[0]; }
       return state.bases[0];
     }
-    function normalizeHandle(raw) { const c = raw.trim().toLowerCase().replace(/\s+/g, ''); return c ? (c.startsWith('@') ? c : '@' + c) : ''; }
+    function normalizeHandle(raw) { const c = raw.normalize('NFKC').trim().toLowerCase().replace(/\s+/g, ''); return c ? (c.startsWith('@') ? c : '@' + c) : ''; }
     function escapeHtml(str) { return String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
     
     function launchDanmaku(text) {
@@ -2171,7 +2171,7 @@
           <div class="flex justify-end"><button id="btn-reset-demo" type="button" class="text-[11px] text-rose-400 hover:underline">重置所有示範資料</button></div>
         </div>
       `;
-      document.getElementById('btn-modal-logout').addEventListener('click', logoutUser);
+      document.getElementById('btn-modal-logout').addEventListener('click', () => logoutUser());
       body.querySelectorAll('[data-change-avatar]').forEach(btn => btn.addEventListener('click', () => { user.avatar = btn.dataset.changeAvatar; savePersistedData(); renderRoom(); renderActiveModal(); }));
       document.getElementById('edit-profile-form').addEventListener('submit', e => {
         e.preventDefault(); const oldName = user.name, newName = document.getElementById('prof-name').value.trim(); if (!newName) return;
@@ -2434,7 +2434,7 @@
     });
     document.getElementById('btn-open-bases').addEventListener('click', () => openModal('bases', '⛺', '切換或建立秘密基地', '私人與共享帳篷各自獨立'));
     document.getElementById('btn-open-account').addEventListener('click', () => openModal('account', '👤', '玩家帳號與好友', '切換帳號或管理好友'));
-    document.getElementById('btn-quick-logout').addEventListener('click', logoutUser);
+    document.getElementById('btn-quick-logout').addEventListener('click', () => logoutUser());
     document.getElementById('btn-top-search').addEventListener('click', () => openModal('search', '🔎', '基地內搜尋', `${getBase().name}`));
     document.getElementById('btn-open-store').addEventListener('click', () => openModal('store', '＋', '基地工具管理', `${getBase().name}`));
 
@@ -2477,7 +2477,8 @@
   <script>
     (function () {
       const TOKEN_KEY = 'sb_cloud_jwt_token';
-      let cloudAvailable = false;
+      let cloudSession = false;
+      let sessionRevision = 0;
       let socket = null;
       let syncTimer = null;
 
@@ -2490,12 +2491,17 @@
         if (tok) headers['Authorization'] = 'Bearer ' + tok;
         const res = await fetch(path, { method, headers, body: body ? JSON.stringify(body) : null });
         const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+        if (!res.ok) {
+          const error = new Error(data.error || ('HTTP ' + res.status));
+          error.status = res.status;
+          throw error;
+        }
         return data;
       }
 
       function applyCloudPayload(payload) {
         if (!payload || !payload.user) return;
+        cloudSession = true;
         const idx = state.accounts.findIndex(a => a.handle === payload.user.handle);
         const accObj = Object.assign({ password: '****', online: true, lastSeen: '剛剛' }, payload.user);
         if (idx >= 0) state.accounts[idx] = Object.assign(state.accounts[idx], accObj);
@@ -2518,7 +2524,7 @@
           state.baseInvites = payload.incomingBaseInvites;
         }
         state.currentUserHandle = payload.user.handle;
-        if (!state.bases.some(b => b.id === state.activeBaseId) && payload.bases && payload.bases.length > 0) {
+        if (payload.bases?.length && !payload.bases.some(b => b.id === state.activeBaseId)) {
           state.activeBaseId = payload.bases[0].id;
         }
         savePersistedDataLocalOnly();
@@ -2529,7 +2535,7 @@
 
       window.savePersistedData = function () {
         savePersistedDataLocalOnly();
-        if (!cloudAvailable || !getToken() || !state.currentUserHandle) return;
+        if (!cloudSession || !state.currentUserHandle) return;
         const base = getBase();
         if (!base) return;
         clearTimeout(syncTimer);
@@ -2554,6 +2560,7 @@
         if (socket) { try { socket.disconnect(); } catch (e) {} }
         socket = io();
         socket.on('connect', () => {
+          restoreSession();
           socket.emit('user:online', { handle });
           const b = getBase();
           if (b && getCurrentUser()) socket.emit('room:join', { baseId: b.id, handle, name: getCurrentUser().name });
@@ -2573,13 +2580,8 @@
           if (getCurrentUser()) renderRoom();
           if (state.activeModal && state.activeModal !== 'whiteboard') renderActiveModal();
         });
-        socket.on('requests:updated', () => {
-          if (!getToken()) return;
-          api('/api/sync').then(p => {
-            applyCloudPayload(p);
-            renderRoom();
-            if (state.activeModal === 'friends' || state.activeModal === 'bases') renderActiveModal();
-          }).catch(() => {});
+        socket.on('requests:updated', ({ targetHandle }) => {
+          if (targetHandle === handle) restoreSession();
         });
       }
 
@@ -2587,13 +2589,12 @@
       const loginForm = document.getElementById('auth-login-form');
       if (loginForm) {
         loginForm.addEventListener('submit', async e => {
-          if (!cloudAvailable) return;
           e.stopImmediatePropagation(); e.preventDefault();
           const handle = normalizeHandle(document.getElementById('login-handle').value);
           const password = document.getElementById('login-password').value;
           try {
             const data = await api('/api/auth/login', 'POST', { handle, password });
-            setToken(data.token); setAuthError(''); applyCloudPayload(data); syncSessionView(); connectSocket(data.user.handle);
+            sessionRevision++; setToken(''); setAuthError(''); applyCloudPayload(data); syncSessionView(); connectSocket(data.user.handle);
             showToast(`歡迎回來，${data.user.avatar} ${data.user.name}！`);
           } catch (err) { setAuthError(err.message); }
         }, true);
@@ -2602,40 +2603,42 @@
       const regForm = document.getElementById('auth-register-form');
       if (regForm) {
         regForm.addEventListener('submit', async e => {
-          if (!cloudAvailable) return;
           e.stopImmediatePropagation(); e.preventDefault();
           const name = document.getElementById('reg-name').value.trim();
           const handle = normalizeHandle(document.getElementById('reg-handle').value);
           const password = document.getElementById('reg-password').value;
           try {
             const data = await api('/api/auth/register', 'POST', { name, handle, password, avatar: regSelectedAvatar });
-            setToken(data.token); setAuthError(''); applyCloudPayload(data); syncSessionView(); connectSocket(data.user.handle);
+            sessionRevision++; setToken(''); setAuthError(''); applyCloudPayload(data); syncSessionView(); connectSocket(data.user.handle);
             showToast(`⛺ 帳號已永久保存，歡迎 ${name}！`);
           } catch (err) { setAuthError(err.message); }
         }, true);
       }
 
-      const origLoginAs = window.loginAs;
       window.loginAs = async function (handle) {
-        if (!cloudAvailable) return origLoginAs(handle);
+
         try {
           const data = await api('/api/auth/login', 'POST', { handle, password: '1234' });
-          setToken(data.token); setAuthError(''); applyCloudPayload(data); syncSessionView(); connectSocket(data.user.handle);
+          sessionRevision++; setToken(''); setAuthError(''); applyCloudPayload(data); syncSessionView(); connectSocket(data.user.handle);
           showToast(`歡迎回來，${data.user.avatar} ${data.user.name}！`);
         } catch (err) { setAuthError('此帳號請使用上方密碼登入'); }
       };
 
       const origLogout = window.logoutUser;
-      window.logoutUser = function () {
+      window.logoutUser = async function () {
+        try { await api('/api/auth/logout', 'POST'); }
+        catch (err) { showToast('登出失敗，請重試'); return; }
+        sessionRevision++;
+        cloudSession = false;
+        clearTimeout(syncTimer);
         setToken('');
         if (socket) { try { socket.disconnect(); } catch (e) {} socket = null; }
         origLogout();
       };
 
       // Friend Requests & Removal
-      const origSendFR = window.sendFriendRequestByHandle;
       window.sendFriendRequestByHandle = async function (rawHandle) {
-        if (!cloudAvailable || !getToken()) return origSendFR(rawHandle);
+        if (!cloudSession) return showToast('請先登入，或等候雲端連線恢復');
         try {
           const data = await api('/api/friends/request', 'POST', { handle: rawHandle });
           applyCloudPayload(data); renderRoom(); renderActiveModal();
@@ -2643,9 +2646,8 @@
         } catch (err) { showToast(err.message); }
       };
 
-      const origRespondFR = window.respondFriendRequest;
       window.respondFriendRequest = async function (requestId, accept) {
-        if (!cloudAvailable || !getToken()) return origRespondFR(requestId, accept);
+        if (!cloudSession) return showToast('請先登入，或等候雲端連線恢復');
         try {
           const data = await api('/api/friends/respond', 'POST', { requestId, accept });
           applyCloudPayload(data); renderRoom(); renderActiveModal();
@@ -2653,9 +2655,8 @@
         } catch (err) { showToast(err.message); }
       };
 
-      const origRemoveFR = window.removeFriendByHandle;
       window.removeFriendByHandle = async function (handle) {
-        if (!cloudAvailable || !getToken()) return origRemoveFR(handle);
+        if (!cloudSession) return showToast('請先登入，或等候雲端連線恢復');
         try {
           const data = await api('/api/friends/' + encodeURIComponent(handle), 'DELETE');
           applyCloudPayload(data); renderRoom(); renderActiveModal();
@@ -2664,9 +2665,8 @@
       };
 
       // Shared Base Creation, Random Pairing Code, Join-by-Code, Invite & Respond
-      const origCreateBase = window.createNewBase;
       window.createNewBase = async function (name, icon) {
-        if (!cloudAvailable || !getToken()) return origCreateBase(name, icon);
+        if (!cloudSession) return showToast('請先登入，或等候雲端連線恢復');
         try {
           const res = await api('/api/bases', 'POST', { name, icon });
           if (res.sync) applyCloudPayload(res.sync);
@@ -2676,9 +2676,8 @@
         } catch (err) { showToast(err.message); }
       };
 
-      const origRegenCode = window.regenBaseCode;
       window.regenBaseCode = async function (baseId) {
-        if (!cloudAvailable || !getToken()) return origRegenCode(baseId);
+        if (!cloudSession) return showToast('請先登入，或等候雲端連線恢復');
         try {
           const res = await api('/api/bases/' + encodeURIComponent(baseId) + '/regen-code', 'POST');
           const b = state.bases.find(x => x.id === baseId);
@@ -2688,9 +2687,8 @@
         } catch (err) { showToast(err.message); }
       };
 
-      const origJoinByCode = window.joinBaseByCode;
       window.joinBaseByCode = async function (code) {
-        if (!cloudAvailable || !getToken()) return origJoinByCode(code);
+        if (!cloudSession) return showToast('請先登入，或等候雲端連線恢復');
         try {
           const res = await api('/api/bases/join-by-code', 'POST', { code });
           if (res.sync) applyCloudPayload(res.sync);
@@ -2699,9 +2697,8 @@
         } catch (err) { showToast(err.message); }
       };
 
-      const origSendBI = window.sendBaseInviteToFriend;
       window.sendBaseInviteToFriend = async function (toHandle) {
-        if (!cloudAvailable || !getToken()) return origSendBI(toHandle);
+        if (!cloudSession) return showToast('請先登入，或等候雲端連線恢復');
         try {
           const data = await api('/api/bases/' + encodeURIComponent(getBase().id) + '/invite', 'POST', { toHandle });
           applyCloudPayload(data); renderRoom(); renderActiveModal();
@@ -2709,9 +2706,8 @@
         } catch (err) { showToast(err.message); }
       };
 
-      const origRespondBI = window.respondBaseInvite;
       window.respondBaseInvite = async function (inviteId, accept) {
-        if (!cloudAvailable || !getToken()) return origRespondBI(inviteId, accept);
+        if (!cloudSession) return showToast('請先登入，或等候雲端連線恢復');
         try {
           const data = await api('/api/bases/invites/respond', 'POST', { inviteId, accept });
           applyCloudPayload(data); renderRoom(); renderActiveModal();
@@ -2719,23 +2715,41 @@
         } catch (err) { showToast(err.message); }
       };
 
-      // Probe server on startup & auto-restore session
-      fetch('/api/push/vapid-public-key')
-        .then(r => r.ok ? r.json() : null)
-        .then(async info => {
-          if (!info || !info.publicKey) return;
-          cloudAvailable = true;
-          const tok = getToken();
-          if (tok) {
-            try {
-              const syncData = await api('/api/sync');
-              applyCloudPayload(syncData);
-              syncSessionView();
-              connectSocket(syncData.user.handle);
-            } catch (e) { setToken(''); }
+      let restoring = false;
+      async function restoreSession() {
+        if (restoring) return;
+        restoring = true;
+        const revision = sessionRevision;
+        try {
+          const payload = await api('/api/sync');
+          if (revision !== sessionRevision || !payload.user) return;
+          setToken('');
+          const wasConnected = cloudSession;
+          applyCloudPayload(payload);
+          syncSessionView();
+          if (!wasConnected) connectSocket(payload.user.handle);
+          if (state.activeModal === 'friends' || state.activeModal === 'bases') renderActiveModal();
+        } catch (err) {
+          if (revision !== sessionRevision) return;
+          if (err.status === 401 || err.status === 404) {
+            cloudSession = false;
+            setToken('');
+            state.currentUserHandle = null;
+            savePersistedDataLocalOnly();
+            syncSessionView();
+          } else {
+            showToast('雲端暫時連不上，請稍後重試');
           }
-        })
-        .catch(() => {});
+        } finally {
+          restoring = false;
+        }
+      }
+
+      window.addEventListener('online', restoreSession);
+      document.addEventListener('visibilitychange', () => {
+        if (!document.hidden) restoreSession();
+      });
+      restoreSession();
     })();
   </script>
 

@@ -1,7 +1,7 @@
 {
   "name": "secret-base-prod",
-  "version": "1.0.0",
-  "description": "Secret Base 秘密基地正式版 — 像素小帳篷多人即時互動、WebRTC 語音視訊與背景推播通知",
+  "version": "7.0.0",
+  "description": "Secret Base 秘密基地正式版 — 支援 Supabase PostgreSQL 永久雲端存檔、即時互動與推播通知",
   "main": "server.js",
   "scripts": {
     "start": "node server.js"
@@ -11,6 +11,7 @@
     "cors": "^2.8.5",
     "express": "^4.19.2",
     "jsonwebtoken": "^9.0.2",
+    "pg": "^8.12.0",
     "socket.io": "^4.7.5",
     "web-push": "^3.6.7"
   }
