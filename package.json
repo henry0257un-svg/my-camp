@@ -1,6 +1,6 @@
 {
   "name": "secret-base-prod",
-  "version": "7.0.0",
+  "version": "7.0.1",
   "description": "Secret Base 秘密基地正式版 — 支援 Supabase PostgreSQL 永久雲端存檔、即時互動與推播通知",
   "main": "server.js",
   "scripts": {

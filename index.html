@@ -431,7 +431,7 @@
   <!-- ========================================================= -->
   <!-- PIXEL DARK CHAT DRAWER                                    -->
   <!-- ========================================================= -->
-  <div id="chat-drawer-wrap" class="fixed inset-0 z-50 hidden">
+  <div id="chat-drawer-wrap" class="fixed inset-0 z-[55] hidden">
     <div id="chat-backdrop" class="modal-backdrop absolute inset-0"></div>
     <aside class="absolute right-0 top-0 bottom-0 w-full max-w-md bg-[#141222] border-l-[3px] border-[#e6a84c] shadow-2xl flex flex-col">
       <div class="px-4 py-3 bg-[#1f1a33] border-b-2 border-[#4c436b] flex items-center justify-between">
@@ -957,6 +957,7 @@
         id: 'n-' + Date.now() + '-' + Math.floor(Math.random() * 1000),
         actor: actorName, icon, text,
         time: new Date().toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit', hour12: false }),
+        sendSystemAlert,
         readBy: isSelf && user ? [user.handle] : []
       });
       if (base.notifications.length > 40) base.notifications.pop();
@@ -1123,15 +1124,26 @@
     // 5. HELPERS & AUTH
     // =========================================================
     function getCurrentUser() { return state.accounts.find(a => a.handle === state.currentUserHandle) || null; }
+    function normalizeBase(base) {
+      for (const key of ['members', 'focusPeers', 'tools', 'chats', 'notifications', 'stickies', 'album', 'calendarPolls', 'calendarEvents', 'places', 'expenses', 'polls', 'files', 'gear']) {
+        if (!Array.isArray(base[key])) base[key] = [];
+      }
+      base.memberStatus ||= {};
+      base.deskNote ||= { author: '', text: '' };
+      base.whiteboard ||= {};
+      base.whiteboard.cards ||= [];
+      base.whiteboard.strokes ||= [];
+      return base;
+    }
     function getUserBases() {
       const user = getCurrentUser(); if (!user) return [];
-      return state.bases.filter(b => (b.memberHandles && b.memberHandles.includes(user.handle)) || b.members.includes(user.name));
+      return state.bases.filter(b => Array.isArray(b.memberHandles) ? b.memberHandles.includes(user.handle) : (b.members || []).includes(user.name));
     }
     function getBase() {
       const myBases = getUserBases(), found = myBases.find(b => b.id === state.activeBaseId);
-      if (found) return found;
-      if (myBases.length > 0) { state.activeBaseId = myBases[0].id; return myBases[0]; }
-      return state.bases[0];
+      if (found) return normalizeBase(found);
+      if (myBases.length > 0) { state.activeBaseId = myBases[0].id; return normalizeBase(myBases[0]); }
+      return state.bases[0] && normalizeBase(state.bases[0]);
     }
     function normalizeHandle(raw) { const c = raw.normalize('NFKC').trim().toLowerCase().replace(/\s+/g, ''); return c ? (c.startsWith('@') ? c : '@' + c) : ''; }
     function escapeHtml(str) { return String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
@@ -1161,7 +1173,7 @@
         const cnt = state.bases.filter(b => (b.memberHandles && b.memberHandles.includes(acc.handle)) || b.members.includes(acc.name)).length;
         return `
           <button type="button" data-quick-login="${escapeHtml(acc.handle)}" class="p-2 bg-[#231932] hover:bg-[#312247] text-left rpg-btn-ghost">
-            <div class="text-xs font-bold text-[#fde68a] truncate">${acc.avatar} ${escapeHtml(acc.name)}</div>
+            <div class="text-xs font-bold text-[#fde68a] truncate">${escapeHtml(acc.avatar)} ${escapeHtml(acc.name)}</div>
             <div class="text-[10px] text-[#aba2c4] truncate">${escapeHtml(acc.handle)} · ${cnt} 基地</div>
           </button>
         `;
@@ -1201,7 +1213,7 @@
       state.playerPos = { x: 47, y: 68 };
       savePersistedData(); syncSessionView();
       const unread = getUnreadNotifCount(getBase());
-      showToast(unread > 0 ? `歡迎回來 ${acc.name}！你有 ${unread} 則未讀通知 🔔` : `歡迎回到小帳篷，${acc.avatar} ${acc.name}！`);
+      showToast(unread > 0 ? `歡迎回來 ${acc.name}！你有 ${unread} 則未讀通知 🔔` : `歡迎回到小帳篷，${escapeHtml(acc.avatar)} ${acc.name}！`);
     }
     function logoutUser() {
       leaveVoiceCall();
@@ -1287,7 +1299,8 @@
       }
 
       const cb = document.getElementById('chat-unread-badge');
-      if (base.unreadChat > 0) { cb.textContent = base.unreadChat; cb.classList.remove('hidden'); } else cb.classList.add('hidden');
+      const unreadChat = (base.notifications || []).filter(notice => notice.icon === '💬' && !(notice.readBy || []).includes(user.handle)).length;
+      if (unreadChat > 0) { cb.textContent = unreadChat; cb.classList.remove('hidden'); } else cb.classList.add('hidden');
 
       renderCharacters(base, user);
     }
@@ -1302,7 +1315,7 @@
           <div class="flex flex-col items-center">
             <div class="bg-[#120d1d]/92 border border-[#fde047] text-[#fde68a] text-[9px] sm:text-[10px] px-1.5 py-0.5 rounded-sm mb-0.5 whitespace-nowrap shadow">${escapeHtml(myBubble)}</div>
             <div class="char-bob flex flex-col items-center">
-              <div class="w-8 h-8 sm:w-10 sm:h-10 rounded-sm bg-[#2b2046] border-2 border-[#fde047] flex items-center justify-center text-base sm:text-xl shadow-lg">${user.avatar}</div>
+              <div class="w-8 h-8 sm:w-10 sm:h-10 rounded-sm bg-[#2b2046] border-2 border-[#fde047] flex items-center justify-center text-base sm:text-xl shadow-lg">${escapeHtml(user.avatar)}</div>
               <div class="w-6 h-1.5 bg-black/55 rounded-full blur-[1px] -mt-0.5"></div>
             </div>
           </div>
@@ -1310,18 +1323,23 @@
       `;
 
       const peerSpots = [{ x: 64, y: 69 }, { x: 35, y: 66 }, { x: 60, y: 76 }];
-      base.members.filter(m => m !== user.name).slice(0, 3).forEach((name, idx) => {
+      const profiles = base.memberProfiles?.length
+        ? base.memberProfiles.filter(profile => profile.handle !== user.handle)
+        : base.members.filter(name => name !== user.name).map(name => ({ name }));
+      profiles.forEach((profile, idx) => {
+        const { name } = profile;
         const peer = base.focusPeers.find(p => p.name === name);
-        const friend = user.friends.find(f => f.name === name);
-        const avatar = (peer && peer.avatar) || (friend && friend.avatar) || '🙂';
-        const status = (base.memberStatus && base.memberStatus[name]) || '';
-        const spot = peerSpots[idx];
+        const friend = user.friends.find(f => profile.handle ? f.handle === profile.handle : f.name === name);
+        const avatar = profile.avatar || (peer && peer.avatar) || (friend && friend.avatar) || '🙂';
+        const status = base.memberStatus[name] || (profile.handle ? (profile.online ? '在線' : '離線') : '');
+        const spot = peerSpots[idx % peerSpots.length];
+        const y = Math.min(88, spot.y + Math.floor(idx / peerSpots.length) * 6);
         html += `
-          <div class="pixel-char" style="left: ${spot.x}%; top: ${spot.y}%;">
+          <div class="pixel-char" style="left: ${spot.x}%; top: ${y}%;">
             <div class="flex flex-col items-center">
               <div class="bg-[#120d1d]/88 border border-[#5f5382] text-[#d8d0ee] text-[8px] sm:text-[9px] px-1.5 py-0.5 rounded-sm mb-0.5 whitespace-nowrap">${escapeHtml(name)}${status ? ' · ' + escapeHtml(status) : ''}</div>
               <div class="char-bob flex flex-col items-center" style="animation-delay: ${(idx + 1) * 0.4}s;">
-                <div class="w-7 h-7 sm:w-8 sm:h-8 rounded-sm bg-[#1f1934] border-2 border-[#7c6ea6] flex items-center justify-center text-sm sm:text-lg shadow-md">${avatar}</div>
+                <div class="w-7 h-7 sm:w-8 sm:h-8 rounded-sm bg-[#1f1934] border-2 border-[#7c6ea6] flex items-center justify-center text-sm sm:text-lg shadow-md">${escapeHtml(avatar)}</div>
                 <div class="w-5 h-1.5 bg-black/50 rounded-full blur-[1px] -mt-0.5"></div>
               </div>
             </div>
@@ -1673,7 +1691,7 @@
         const p = presets[Number(btn.dataset.restPreset)];
         if (!base.memberStatus) base.memberStatus = {};
         base.memberStatus[me] = p.status;
-        base.chats.push({ id: 'c-' + Date.now(), sender: me, time: '剛剛', text: p.label });
+        base.chats.push({ id: 'c-' + crypto.randomUUID(), sender: me, time: '剛剛', text: p.label });
         pushBaseActivity(base, me, '🛏️', p.msg, true);
         closeModal();
         launchDanmaku(`🛏️ ${me} 狀態更新：${p.label}`);
@@ -1721,15 +1739,14 @@
 
     function renderNotifsModal(body) {
       const base = getBase(), user = getCurrentUser(), perm = getNotifPermissionState();
-      const otherMember = base.members.find(m => m !== user.name) || '小晴';
       body.innerHTML = `
         <div class="space-y-4">
           <div class="bg-[#231932] border-2 border-[#f43f5e] rounded p-3.5 space-y-2">
             <div class="flex flex-wrap items-center justify-between gap-2">
               <div><div class="text-sm font-bold text-[#fde68a]">🔔 瀏覽器即時推播通知</div><div class="text-[11px] text-[#d6cbe6]">目前權限：<strong>${perm === 'granted' ? '已開啟 ✓' : perm === 'denied' ? '已封鎖' : perm === 'default' ? '尚未授權' : '預覽環境受限'}</strong></div></div>
-              <button id="btn-req-notif-perm" type="button" class="px-3.5 py-1.5 bg-[#e11d48] text-white text-xs font-bold rpg-btn" style="border-color:#fda4af;">${perm === 'granted' ? '發送測試通知' : '開啟系統通知'}</button>
+              <button id="btn-req-notif-perm" type="button" class="px-3.5 py-1.5 bg-[#e11d48] text-white text-xs font-bold rpg-btn" style="border-color:#fda4af;">${perm === 'granted' ? '更新訂閱並測試' : '開啟系統通知'}</button>
             </div>
-            <p class="text-[11px] text-[#aba2c4]">對方新增提醒、躺床休息、開語音或記帳都會推播通知。（實際部署加上 Web Push 後端與 Service Worker 後即可在完全關閉分頁時背景接收。）</p>
+            <p class="text-[11px] text-[#aba2c4]">在每台要收通知的裝置開啟推播。iPhone 請從主畫面開啟本站。</p>
           </div>
           <form id="quick-reminder-form" class="bg-[#1c182e] border border-[#4c436b] rounded p-3.5 space-y-2">
             <div class="text-xs font-bold text-[#fde68a]">⏰ 快速新增基地提醒事項（同步通知所有人）</div>
@@ -1739,11 +1756,6 @@
             </div>
             <button type="submit" class="w-full py-2 bg-[#d97706] text-[#140e06] text-xs font-bold rpg-btn">建立提醒並通知成員</button>
           </form>
-          <div class="bg-[#181428] border border-dashed border-[#5a4e7d] rounded p-3 flex flex-wrap gap-2 items-center">
-            <span class="text-[11px] text-[#aba2c4]">🧪 測試通知：</span>
-            <button type="button" id="btn-sim-reminder" class="px-2.5 py-1 text-xs rpg-btn-ghost text-[#fde68a]">模擬 ${escapeHtml(otherMember)} 新增提醒</button>
-            <button type="button" id="btn-sim-rest" class="px-2.5 py-1 text-xs rpg-btn-ghost text-[#99f6e4]">模擬 ${escapeHtml(otherMember)} 說要休息 💤</button>
-          </div>
           <div>
             <div class="flex items-center justify-between mb-2"><span class="text-xs font-bold text-[#e6a84c]">互動通知紀錄（${(base.notifications || []).length}）</span><button type="button" id="btn-mark-read" class="text-[11px] text-[#aba2c4] hover:text-[#fde68a]">全部已讀</button></div>
             <div class="space-y-2 max-h-56 overflow-y-auto custom-scroll pr-1">
@@ -1755,12 +1767,11 @@
           </div>
         </div>
       `;
-      document.getElementById('btn-req-notif-perm').addEventListener('click', () => {
+      document.getElementById('btn-req-notif-perm').addEventListener('click', async () => {
         try {
-          if (typeof Notification === 'undefined') { showToast('已啟用站內即時通知！'); return; }
-          if (Notification.permission === 'granted') { fireBrowserNotification(`⛺ ${base.name}`, '測試成功！對方互動會像這樣通知你 🔔'); showToast('已發送測試系統通知！'); }
-          else Notification.requestPermission().then(res => { if (res === 'granted') { fireBrowserNotification(`⛺ ${base.name}`, '通知已開啟！'); showToast('🔔 已開啟瀏覽器通知！'); } renderActiveModal(); });
-        } catch (e) { showToast('已啟用站內即時通知！'); }
+          await window.enableCloudPush();
+          showToast('裝置已訂閱，已送出背景測試通知');
+        } catch (err) { showToast(err.message); }
       });
       document.getElementById('quick-reminder-form').addEventListener('submit', e => {
         e.preventDefault();
@@ -1769,16 +1780,6 @@
         base.calendarEvents.unshift({ id: 'ce-' + Date.now(), title, date: time, notify: '推播提醒' });
         pushBaseActivity(base, user.name, '⏰', `新增了提醒事項：「${title}」（${time}）`, true);
         renderActiveModal(); showToast('已新增提醒並通知所有成員！');
-      });
-      document.getElementById('btn-sim-reminder').addEventListener('click', () => {
-        base.calendarEvents.unshift({ id: 'ce-' + Date.now(), title: '記得帶行動電源 🔋', date: '明天 08:00', notify: '推播提醒' });
-        pushBaseActivity(base, otherMember, '⏰', '新增了提醒事項：「記得帶行動電源 🔋」', true); renderActiveModal();
-      });
-      document.getElementById('btn-sim-rest').addEventListener('click', () => {
-        if (!base.memberStatus) base.memberStatus = {}; base.memberStatus[otherMember] = '休息中 💤';
-        pushBaseActivity(base, otherMember, '🛏️', '點擊了帳篷睡袋，告訴大家「我要休息了 💤」', true);
-        launchDanmaku(`🛏️ ${otherMember} 狀態更新：💤 我要休息了，晚安！`);
-        renderActiveModal();
       });
       document.getElementById('btn-mark-read').addEventListener('click', () => { markAllNotifsRead(base); renderActiveModal(); });
     }
@@ -1927,6 +1928,7 @@
 
     function isFriendOnline(f) {
       const acc = state.accounts.find(a => a.handle === f.handle);
+      if (typeof f.online === 'boolean') return f.online;
       if (acc && typeof acc.online === 'boolean') return acc.online;
       return Boolean(f.online);
     }
@@ -2034,7 +2036,7 @@
           tag: f.tag || '好友',
           online,
           statusText: f.statusText || (online ? '在線中' : '離線'),
-          inBase: (base.memberHandles || []).includes(f.handle) || base.members.includes((acc && acc.name) || f.name),
+          inBase: (base.memberHandles || []).includes(f.handle) || (!base.memberHandles && base.members.includes((acc && acc.name) || f.name)),
           invitePending: state.baseInvites.some(i => i.baseId === base.id && i.toHandle === f.handle && i.type === 'invite')
         };
       });
@@ -2051,7 +2053,7 @@
               <div class="text-xs font-bold text-[#fda4af]">📩 收到的好友邀請（${incomingFR.length}）</div>
               ${incomingFR.map(r => `
                 <div class="bg-[#151021] border border-[#5a4e7d] rounded p-2.5 flex items-center justify-between gap-2">
-                  <div class="text-xs"><span class="text-base mr-1">${r.fromAvatar}</span><strong class="text-[#fde68a]">${escapeHtml(r.fromName)}</strong> <span class="text-[#aba2c4]">${escapeHtml(r.fromHandle)} 想加你好友</span></div>
+                  <div class="text-xs"><span class="text-base mr-1">${escapeHtml(r.fromAvatar)}</span><strong class="text-[#fde68a]">${escapeHtml(r.fromName)}</strong> <span class="text-[#aba2c4]">${escapeHtml(r.fromHandle)} 想加你好友</span></div>
                   <div class="flex gap-1.5 shrink-0">
                     <button type="button" data-fr-accept="${r.id}" class="px-2.5 py-1 rounded bg-[#10b981] text-[#052014] text-xs font-bold">✓ 同意</button>
                     <button type="button" data-fr-reject="${r.id}" class="px-2.5 py-1 rounded bg-rose-950 text-rose-200 border border-rose-500/50 text-xs">✕ 拒絕</button>
@@ -2112,7 +2114,7 @@
               <div class="bg-[#1c182e] border-2 ${f.online ? 'border-[#10b981]/60' : 'border-[#3d3557]'} rounded p-3 flex items-center justify-between gap-3">
                 <div class="flex items-center gap-3 min-w-0">
                   <div class="relative shrink-0">
-                    <div class="w-10 h-10 rounded bg-[#282142] border border-[#5a4e7d] flex items-center justify-center text-xl">${f.avatar}</div>
+                    <div class="w-10 h-10 rounded bg-[#282142] border border-[#5a4e7d] flex items-center justify-center text-xl">${escapeHtml(f.avatar)}</div>
                     <span class="absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full border-2 border-[#1c182e] ${f.online ? 'bg-[#22c55e]' : 'bg-[#64748b]'}"></span>
                   </div>
                   <div class="min-w-0">
@@ -2166,37 +2168,26 @@
             </form>
           </div>
           ${otherAccounts.length ? `<div class="bg-[#211c38] border border-[#5a4e7d] rounded p-3 space-y-2"><div class="text-xs font-bold text-[#fde68a]">🔄 切換帳號</div><div class="flex flex-wrap gap-2">${otherAccounts.map(a => `<button type="button" data-switch-acc="${escapeHtml(a.handle)}" class="px-3 py-1.5 rounded text-xs rpg-btn-ghost">${a.avatar} ${escapeHtml(a.name)}</button>`).join('')}</div></div>` : ''}
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">${user.friends.map(f => `<div class="bg-[#1c182e] border border-[#4c436b] rounded px-3 py-2 flex items-center justify-between gap-2"><span class="text-xs font-bold">${f.avatar} ${escapeHtml(f.name)}</span><button type="button" data-invite-friend="${escapeHtml(f.name)}" data-invite-handle="${escapeHtml(f.handle || '')}" class="text-[11px] px-2 py-0.5 rounded bg-[#065f46] text-[#a7f3d0]">邀進帳篷</button></div>`).join('')}</div>
-          <form id="add-friend-form" class="flex gap-2"><input id="friend-name-input" type="text" required placeholder="新增好友（暱稱或 @帳號ID）" class="flex-1 text-xs bg-[#0f0d1a] border border-[#5a4e7d] text-[#fef3dc] rounded px-3 py-2" /><button type="submit" class="px-3.5 py-2 bg-[#d97706] text-[#140e06] text-xs font-bold rpg-btn">加好友</button></form>
-          <div class="flex justify-end"><button id="btn-reset-demo" type="button" class="text-[11px] text-rose-400 hover:underline">重置所有示範資料</button></div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">${user.friends.map(f => `<div class="bg-[#1c182e] border border-[#4c436b] rounded px-3 py-2 flex items-center justify-between gap-2"><span class="text-xs font-bold">${escapeHtml(f.avatar)} ${escapeHtml(f.name)}</span><button type="button" data-invite-friend="${escapeHtml(f.name)}" data-invite-handle="${escapeHtml(f.handle || '')}" class="text-[11px] px-2 py-0.5 rounded bg-[#065f46] text-[#a7f3d0]">邀進帳篷</button></div>`).join('')}</div>
+          <form id="add-friend-form" class="flex gap-2"><input id="friend-name-input" type="text" required placeholder="新增好友（@帳號ID）" class="flex-1 text-xs bg-[#0f0d1a] border border-[#5a4e7d] text-[#fef3dc] rounded px-3 py-2" /><button type="submit" class="px-3.5 py-2 bg-[#d97706] text-[#140e06] text-xs font-bold rpg-btn">加好友</button></form>
         </div>
       `;
       document.getElementById('btn-modal-logout').addEventListener('click', () => logoutUser());
-      body.querySelectorAll('[data-change-avatar]').forEach(btn => btn.addEventListener('click', () => { user.avatar = btn.dataset.changeAvatar; savePersistedData(); renderRoom(); renderActiveModal(); }));
+      body.querySelectorAll('[data-change-avatar]').forEach(btn => btn.addEventListener('click', () => window.updateCloudProfile({ avatar: btn.dataset.changeAvatar })));
       document.getElementById('edit-profile-form').addEventListener('submit', e => {
-        e.preventDefault(); const oldName = user.name, newName = document.getElementById('prof-name').value.trim(); if (!newName) return;
-        user.name = newName; state.bases.forEach(b => { const i = b.members.indexOf(oldName); if (i >= 0) b.members[i] = newName; });
-        savePersistedData(); renderRoom(); renderActiveModal(); showToast('已儲存！');
+        e.preventDefault();
+        const name = document.getElementById('prof-name').value.trim();
+        if (name) window.updateCloudProfile({ name });
       });
       body.querySelectorAll('[data-switch-acc]').forEach(btn => btn.addEventListener('click', () => { closeModal(); loginAs(btn.dataset.switchAcc); }));
       body.querySelectorAll('[data-invite-friend]').forEach(btn => btn.addEventListener('click', () => {
-        const base = getBase(), name = btn.dataset.inviteFriend, handle = btn.dataset.inviteHandle;
-        if (base.members.includes(name)) { showToast(`${name} 已在基地內`); return; }
-        base.members.push(name); if (handle && base.memberHandles && !base.memberHandles.includes(handle)) base.memberHandles.push(handle);
-        base.type = `${base.members.length} 人共享基地`;
-        pushBaseActivity(base, user.name, '🤝', `邀請了 ${name} 加入「${base.name}」`, true);
+        sendBaseInviteToFriend(btn.dataset.inviteHandle);
       }));
       document.getElementById('add-friend-form').addEventListener('submit', e => {
         e.preventDefault(); const raw = document.getElementById('friend-name-input').value.trim(); if (!raw) return;
-        const m = state.accounts.find(a => a.handle === normalizeHandle(raw) || a.name === raw);
-        user.friends.push(m ? { handle: m.handle, name: m.name, avatar: m.avatar, tag: '好友' } : { handle: normalizeHandle(raw), name: raw.replace(/^@/, ''), avatar: '🙂', tag: '好友' });
-        savePersistedData(); renderRoom(); renderActiveModal();
+        sendFriendRequestByHandle(raw);
       });
-      document.getElementById('btn-reset-demo').addEventListener('click', () => {
-        try { localStorage.removeItem(STORAGE_KEY); } catch (e) {}
-        const f = buildDefaultData(); state.accounts = f.accounts; state.bases = f.bases; state.activeBaseId = f.activeBaseId; state.currentUserHandle = null; state.timeMode = 'auto';
-        closeModal(); syncSessionView(); showToast('已重置資料');
-      });
+
     }
 
     function renderStoreModal(body) {
@@ -2275,7 +2266,7 @@
     }
 
     function computeSettlements(base) {
-      const bal = {}; base.members.forEach(m => { bal[m] = 0; });
+      const bal = Object.create(null); base.members.forEach(m => { bal[m] = 0; });
       base.expenses.forEach(e => { if (!e.participants || !e.participants.length) return; bal[e.payer] = (bal[e.payer] || 0) + e.amount; const s = e.amount / e.participants.length; e.participants.forEach(p => { bal[p] = (bal[p] || 0) - s; }); });
       const d = [], c = []; Object.entries(bal).forEach(([n, a]) => { if (a < -1) d.push({ name: n, amount: -a }); else if (a > 1) c.push({ name: n, amount: a }); });
       d.sort((a, b) => b.amount - a.amount); c.sort((a, b) => b.amount - a.amount);
@@ -2290,8 +2281,8 @@
       body.querySelectorAll('[data-del-exp]').forEach(btn => btn.addEventListener('click', () => { base.expenses = base.expenses.filter(e => e.id !== btn.dataset.delExp); savePersistedData(); renderActiveModal(); }));
       document.getElementById('add-exp-form').addEventListener('submit', e => {
         e.preventDefault(); const t = document.getElementById('exp-title').value.trim(), a = Number(document.getElementById('exp-amount').value), p = document.getElementById('exp-payer').value, parts = Array.from(body.querySelectorAll('input[name="exp-part"]:checked')).map(i => i.value);
-        if (!t || !a || !parts.length) return;
-        base.expenses.unshift({ id: 'exp-' + Date.now(), title: t, amount: a, payer: p, participants: parts, date: '11/27' });
+        if (!t || !Number.isFinite(a) || a <= 0 || !parts.length) return;
+        base.expenses.unshift({ id: 'exp-' + Date.now(), title: t, amount: a, payer: p, participants: parts, date: new Date().toLocaleDateString('zh-TW') });
         pushBaseActivity(base, me, '💸', `記帳「${t}」（NT$ ${a}）`, true); renderActiveModal();
       });
     }
@@ -2310,7 +2301,7 @@
       const base = getBase(), me = getCurrentUser().name;
       body.innerHTML = `<div class="space-y-4"><div class="space-y-2">${base.files.map(f => `<div class="bg-[#1c182e] border-2 rounded p-3 flex justify-between items-center gap-2 ${f.current ? 'border-[#34d399]' : 'border-[#4c436b]'}"><div class="min-w-0"><div class="text-sm font-bold truncate">${f.current ? '★ ' : ''}${escapeHtml(f.name)}</div><div class="text-[11px] text-[#aba2c4]">${escapeHtml(f.type)} · ${escapeHtml(f.uploader)}</div></div><button type="button" data-mark-current="${f.id}" class="shrink-0 px-2.5 py-1 rounded text-xs ${f.current ? 'bg-[#065f46] text-[#a7f3d0]' : 'rpg-btn-ghost'}">${f.current ? '目前版本' : '設為目前版本'}</button></div>`).join('')}</div><form id="add-file-form" class="flex gap-2"><input id="file-name-input" type="text" required placeholder="新檔案名稱或連結..." class="flex-1 text-sm bg-[#0f0d1a] border border-[#5a4e7d] rounded px-3 py-1.5" /><button type="submit" class="px-4 py-1.5 bg-[#d97706] text-[#140e06] text-xs font-bold rpg-btn">放入</button></form></div>`;
       body.querySelectorAll('[data-mark-current]').forEach(btn => btn.addEventListener('click', () => { let pk = null; base.files.forEach(f => { f.current = (f.id === btn.dataset.markCurrent); if (f.current) pk = f; }); if (pk) pushBaseActivity(base, me, '📁', `將「${pk.name}」設為目前版本`, true); renderActiveModal(); }));
-      document.getElementById('add-file-form').addEventListener('submit', e => { e.preventDefault(); const n = document.getElementById('file-name-input').value.trim(); if (!n) return; base.files.unshift({ id: 'f-' + Date.now(), name: n, type: '檔案', uploader: me, date: '11/27', current: false, url: '剛剛上傳' }); pushBaseActivity(base, me, '📁', `放入了檔案「${n}」`, true); renderActiveModal(); });
+      document.getElementById('add-file-form').addEventListener('submit', e => { e.preventDefault(); const n = document.getElementById('file-name-input').value.trim(); if (!n) return; base.files.unshift({ id: 'f-' + Date.now(), name: n, type: '檔案', uploader: me, date: new Date().toLocaleDateString('zh-TW'), current: false, url: '剛剛上傳' }); pushBaseActivity(base, me, '📁', `放入了檔案「${n}」`, true); renderActiveModal(); });
     }
 
     function renderWhiteboardModal(body) {
@@ -2366,11 +2357,20 @@
     // 10. CHAT DRAWER & EVENT WIRING
     // =========================================================
     function openChatDrawer() {
-      const base = getBase(); base.unreadChat = 0; savePersistedData(); renderRoom();
+      const base = getBase();
+      if (!base || !getCurrentUser()) return;
+      closeModal();
+      base.unreadChat = 0;
+      const handle = getCurrentUser().handle;
+      for (const notice of base.notifications) {
+        if (notice.icon === '💬' && !(notice.readBy || []).includes(handle)) notice.readBy = [...(notice.readBy || []), handle];
+      }
+      savePersistedData();
+      document.getElementById('chat-drawer-wrap').classList.remove('hidden');
+      renderRoom();
       document.getElementById('chat-drawer-title').textContent = `${base.icon} ${base.name}・帳篷聊天`;
       document.getElementById('chat-drawer-sub').textContent = `成員：${base.members.join('、')}`;
       renderChatMessages();
-      document.getElementById('chat-drawer-wrap').classList.remove('hidden');
       document.getElementById('chat-input').focus();
     }
     function closeChatDrawer() { document.getElementById('chat-drawer-wrap').classList.add('hidden'); }
@@ -2426,7 +2426,7 @@
       const inp = document.getElementById('inline-chat-input'), text = inp.value.trim();
       if (!text) return;
       const base = getBase(), me = getCurrentUser().name;
-      base.chats.push({ id: 'c-' + Date.now(), sender: me, time: new Date().toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit', hour12: false }), text });
+      base.chats.push({ id: 'c-' + crypto.randomUUID(), sender: me, time: new Date().toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit', hour12: false }), text });
       base.unreadChat = 0;
       pushBaseActivity(base, me, '💬', `在聊天室說：「${text}」`, true);
       inp.value = '';
@@ -2454,7 +2454,7 @@
     document.getElementById('chat-form').addEventListener('submit', e => {
       e.preventDefault(); const inp = document.getElementById('chat-input'), text = inp.value.trim(); if (!text) return;
       const base = getBase(), me = getCurrentUser().name;
-      base.chats.push({ id: 'c-' + Date.now(), sender: me, time: '剛剛', text });
+      base.chats.push({ id: 'c-' + crypto.randomUUID(), sender: me, time: '剛剛', text });
       pushBaseActivity(base, me, '💬', `在聊天室說：「${text}」`, true);
       inp.value = ''; renderChatMessages();
     });
@@ -2480,7 +2480,9 @@
       let cloudSession = false;
       let sessionRevision = 0;
       let socket = null;
-      let syncTimer = null;
+      const snapshots = new Map();
+      const pendingWrites = new Map();
+      const flushing = new Set();
 
       function getToken() { try { return localStorage.getItem(TOKEN_KEY) || ''; } catch (e) { return ''; } }
       function setToken(t) { try { if (t) localStorage.setItem(TOKEN_KEY, t); else localStorage.removeItem(TOKEN_KEY); } catch (e) {} }
@@ -2508,11 +2510,7 @@
         else state.accounts.push(accObj);
 
         if (Array.isArray(payload.bases)) {
-          payload.bases.forEach(serverBase => {
-            const bi = state.bases.findIndex(b => b.id === serverBase.id);
-            if (bi >= 0) state.bases[bi] = serverBase;
-            else state.bases.push(serverBase);
-          });
+          payload.bases.forEach(receiveBase);
           const myIds = new Set(payload.bases.map(b => b.id));
           state.bases = state.bases.filter(b => myIds.has(b.id) || !(b.memberHandles || []).includes(payload.user.handle));
         }
@@ -2531,28 +2529,98 @@
       }
 
       const savePersistedDataLocalOnly = window.savePersistedData;
-      let pendingActivityText = '';
+      function receiveBase(base) {
+        normalizeBase(base);
+        snapshots.set(base.id, structuredClone(base));
+        const local = state.bases.find(candidate => candidate.id === base.id);
+        const next = Object.assign(base, ...(pendingWrites.get(base.id) || []).map(entry => entry.patch));
+        if (local) Object.assign(local, next);
+        else state.bases.push(next);
+      }
 
       window.savePersistedData = function () {
         savePersistedDataLocalOnly();
         if (!cloudSession || !state.currentUserHandle) return;
         const base = getBase();
-        if (!base) return;
-        clearTimeout(syncTimer);
-        const actText = pendingActivityText;
-        pendingActivityText = '';
-        syncTimer = setTimeout(() => {
-          api('/api/bases/' + encodeURIComponent(base.id), 'PUT', {
-            base,
-            activityText: actText || undefined
-          }).catch(() => {});
-        }, 160);
+        const snapshot = snapshots.get(base?.id);
+        if (!snapshot) return;
+        const queue = pendingWrites.get(base.id) || [];
+        const expected = Object.assign({}, snapshot, ...queue.map(entry => entry.patch));
+        const patch = Object.fromEntries(Object.entries(base).filter(([key, value]) =>
+          key !== 'unreadChat' && key !== 'memberProfiles' && JSON.stringify(value) !== JSON.stringify(expected[key])
+        ));
+        if (Object.keys(patch).length) {
+          const changes = { ...patch };
+          for (const key of ['chats', 'notifications']) {
+            if (!patch[key]) continue;
+            const previous = new Map((expected[key] || []).map(item => [item.id, JSON.stringify(item)]));
+            changes[key] = patch[key].filter(item => previous.get(item.id) !== JSON.stringify(item));
+          }
+          queue.push(structuredClone({ patch, changes }));
+        }
+        if (queue.length) {
+          pendingWrites.set(base.id, queue);
+          flushBase(base.id, queue, sessionRevision);
+        }
       };
 
-      const origPushActivity = window.pushBaseActivity;
-      window.pushBaseActivity = function (base, actorName, icon, text, sendSystemAlert) {
-        pendingActivityText = `${icon} ${text}`;
-        origPushActivity(base, actorName, icon, text, sendSystemAlert);
+      async function flushBase(id, queue, revision) {
+        if (flushing.has(queue)) return;
+        flushing.add(queue);
+        try {
+          while (queue.length && revision === sessionRevision) {
+            const data = await api('/api/bases/' + encodeURIComponent(id), 'PUT', { base: queue[0].changes });
+            if (revision !== sessionRevision) return;
+            queue.shift();
+            receiveBase(data.base);
+            savePersistedDataLocalOnly();
+            renderRoom();
+          }
+          if (pendingWrites.get(id) === queue && !queue.length) pendingWrites.delete(id);
+        } catch (err) {
+          showToast('雲端儲存失敗，重新連線後會重試：' + err.message);
+        } finally {
+          flushing.delete(queue);
+        }
+      }
+
+      async function subscribePush(requestPermission) {
+        if (!cloudSession) throw new Error('請先登入再開啟通知');
+        if (!('Notification' in window) || !('serviceWorker' in navigator) || !('PushManager' in window)) {
+          throw new Error('此瀏覽器環境無法訂閱推播，iPhone 請從主畫面開啟');
+        }
+        const permission = requestPermission ? await Notification.requestPermission() : Notification.permission;
+        if (permission !== 'granted') throw new Error('請在裝置設定允許通知');
+        await navigator.serviceWorker.register('./sw.js');
+        const registration = await navigator.serviceWorker.ready;
+        const { publicKey } = await api('/api/push/vapid-public-key');
+        const padded = publicKey.padEnd(Math.ceil(publicKey.length / 4) * 4, '=');
+        const key = Uint8Array.from(atob(padded.replace(/-/g, '+').replace(/_/g, '/')), char => char.charCodeAt(0));
+        let subscription = await registration.pushManager.getSubscription();
+        const boundKey = subscription?.options?.applicationServerKey;
+        if (subscription && boundKey && String(new Uint8Array(boundKey)) !== String(key)) {
+          await subscription.unsubscribe();
+          subscription = null;
+        }
+        subscription ||= await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
+        await api('/api/push/subscribe', 'POST', { subscription: subscription.toJSON() });
+        return subscription.endpoint;
+      }
+
+      window.updateCloudProfile = async function (profile) {
+        if (!cloudSession) return showToast('請先登入');
+        try {
+          const payload = await api('/api/profile', 'PATCH', profile);
+          applyCloudPayload(payload);
+          renderRoom();
+          renderActiveModal();
+          showToast('已儲存個人資料');
+        } catch (err) { showToast(err.message); }
+      };
+
+      window.enableCloudPush = async function () {
+        const endpoint = await subscribePush(true);
+        await api('/api/push/test', 'POST', { endpoint });
       };
 
       function connectSocket(handle) {
@@ -2561,24 +2629,36 @@
         socket = io();
         socket.on('connect', () => {
           restoreSession();
-          socket.emit('user:online', { handle });
           const b = getBase();
-          if (b && getCurrentUser()) socket.emit('room:join', { baseId: b.id, handle, name: getCurrentUser().name });
+          if (b) socket.emit('room:join', { baseId: b.id });
         });
         socket.on('presence:update', ({ onlineHandles }) => {
           const onlineSet = new Set(onlineHandles || []);
           const u = getCurrentUser();
           if (u && Array.isArray(u.friends)) u.friends.forEach(f => { f.online = onlineSet.has(f.handle); });
           state.accounts.forEach(a => { a.online = onlineSet.has(a.handle); });
+          for (const base of state.bases) {
+            for (const profile of base.memberProfiles || []) profile.online = onlineSet.has(profile.handle);
+          }
           if (getCurrentUser()) renderRoom();
           if (state.activeModal === 'friends') renderActiveModal();
         });
         socket.on('base:updated', updatedBase => {
-          const idx = state.bases.findIndex(b => b.id === updatedBase.id);
-          if (idx >= 0) state.bases[idx] = updatedBase; else state.bases.push(updatedBase);
+          const local = state.bases.find(base => base.id === updatedBase.id);
+          const known = new Set((local?.notifications || []).map(notice => notice.id));
+          const current = getCurrentUser();
+          const unread = (updatedBase.notifications || []).filter(notice =>
+            !known.has(notice.id) && !(notice.readBy || []).includes(current?.handle)
+          );
+          receiveBase(updatedBase);
+          if (local && updatedBase.id === state.activeBaseId && current) {
+            const logOpen = !document.getElementById('chat-drawer-wrap').classList.contains('hidden');
+            if (logOpen) renderChatMessages();
+            renderRoom();
+            if (state.activeModal === 'notifs' && !document.activeElement?.matches('input,textarea')) renderActiveModal();
+          }
+          if (unread.length) showToast('🔔 ' + updatedBase.name + ' · ' + unread[0].text);
           savePersistedDataLocalOnly();
-          if (getCurrentUser()) renderRoom();
-          if (state.activeModal && state.activeModal !== 'whiteboard') renderActiveModal();
         });
         socket.on('requests:updated', ({ targetHandle }) => {
           if (targetHandle === handle) restoreSession();
@@ -2594,7 +2674,7 @@
           const password = document.getElementById('login-password').value;
           try {
             const data = await api('/api/auth/login', 'POST', { handle, password });
-            sessionRevision++; setToken(''); setAuthError(''); applyCloudPayload(data); syncSessionView(); connectSocket(data.user.handle);
+            sessionRevision++; setToken(''); setAuthError(''); applyCloudPayload(data); syncSessionView(); connectSocket(data.user.handle); subscribePush(false).catch(() => {});
             showToast(`歡迎回來，${data.user.avatar} ${data.user.name}！`);
           } catch (err) { setAuthError(err.message); }
         }, true);
@@ -2609,7 +2689,7 @@
           const password = document.getElementById('reg-password').value;
           try {
             const data = await api('/api/auth/register', 'POST', { name, handle, password, avatar: regSelectedAvatar });
-            sessionRevision++; setToken(''); setAuthError(''); applyCloudPayload(data); syncSessionView(); connectSocket(data.user.handle);
+            sessionRevision++; setToken(''); setAuthError(''); applyCloudPayload(data); syncSessionView(); connectSocket(data.user.handle); subscribePush(false).catch(() => {});
             showToast(`⛺ 帳號已永久保存，歡迎 ${name}！`);
           } catch (err) { setAuthError(err.message); }
         }, true);
@@ -2619,18 +2699,26 @@
 
         try {
           const data = await api('/api/auth/login', 'POST', { handle, password: '1234' });
-          sessionRevision++; setToken(''); setAuthError(''); applyCloudPayload(data); syncSessionView(); connectSocket(data.user.handle);
+          sessionRevision++; setToken(''); setAuthError(''); applyCloudPayload(data); syncSessionView(); connectSocket(data.user.handle); subscribePush(false).catch(() => {});
           showToast(`歡迎回來，${data.user.avatar} ${data.user.name}！`);
         } catch (err) { setAuthError('此帳號請使用上方密碼登入'); }
       };
 
       const origLogout = window.logoutUser;
       window.logoutUser = async function () {
-        try { await api('/api/auth/logout', 'POST'); }
+        try {
+          await api('/api/auth/logout', 'POST');
+          if ('serviceWorker' in navigator) {
+            const registration = await navigator.serviceWorker.getRegistration();
+            const subscription = await registration?.pushManager?.getSubscription();
+            if (subscription) await subscription.unsubscribe().catch(() => {});
+          }
+        }
         catch (err) { showToast('登出失敗，請重試'); return; }
         sessionRevision++;
         cloudSession = false;
-        clearTimeout(syncTimer);
+        pendingWrites.clear();
+        snapshots.clear();
         setToken('');
         if (socket) { try { socket.disconnect(); } catch (e) {} socket = null; }
         origLogout();
@@ -2716,8 +2804,9 @@
       };
 
       let restoring = false;
+      let restoreAgain = false;
       async function restoreSession() {
-        if (restoring) return;
+        if (restoring) { restoreAgain = true; return; }
         restoring = true;
         const revision = sessionRevision;
         try {
@@ -2727,12 +2816,18 @@
           const wasConnected = cloudSession;
           applyCloudPayload(payload);
           syncSessionView();
-          if (!wasConnected) connectSocket(payload.user.handle);
+          if (!document.getElementById('chat-drawer-wrap').classList.contains('hidden')) renderChatMessages();
+          if (!wasConnected) {
+            connectSocket(payload.user.handle);
+            subscribePush(false).catch(() => {});
+          }
           if (state.activeModal === 'friends' || state.activeModal === 'bases') renderActiveModal();
         } catch (err) {
           if (revision !== sessionRevision) return;
           if (err.status === 401 || err.status === 404) {
             cloudSession = false;
+            socket?.disconnect();
+            socket = null;
             setToken('');
             state.currentUserHandle = null;
             savePersistedDataLocalOnly();
@@ -2742,10 +2837,14 @@
           }
         } finally {
           restoring = false;
+          if (restoreAgain) { restoreAgain = false; restoreSession(); }
         }
       }
 
-      window.addEventListener('online', restoreSession);
+      window.addEventListener('online', () => {
+        restoreSession();
+        for (const [id, queue] of pendingWrites) flushBase(id, queue, sessionRevision);
+      });
       document.addEventListener('visibilitychange', () => {
         if (!document.hidden) restoreSession();
       });

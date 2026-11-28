@@ -1,4 +1,4 @@
-# ⛺ Secret Base 秘密基地 — 正式版部署包 (V7)
+# ⛺ Secret Base 秘密基地 — 正式版部署包 (V7.0.1)
 
 這是可直接上線運行的 **Secret Base 秘密基地** 正式版專案，包含：
 - **放大版像素小帳篷大廳**：依真實時間切換早（鳥語花香）／中（黃昏營火）／晚（《怪奇物語》顛倒世界與紅眼怪物），並以精準 SVG 物品輪廓點擊睡袋、煤油燈、木箱桌、背包與帳篷布牆。
@@ -20,5 +20,5 @@ npm start
 
 麥克風、視訊鏡頭與關閉分頁後的 Web Push 推播在正式網域上需要 **HTTPS**。建議直接將此資料夾推送到 GitHub，並部署到以下任一平台：
 1. **Render / Railway / Zeabur**：選擇 Node.js 專案，Build 指令 `npm install`，Start 指令 `npm start`。
-2. Render 請設定 `DATABASE_URL` 為現有 Supabase PostgreSQL 連線字串，並保留既有的 `JWT_SECRET`。正式站請使用 Web Service 的 HTTPS 網址。其餘 VAPID 推播金鑰會於首次啟動時自動產生並儲存在 `data/vapid.json`。
-3. 部署完成後，打開 HTTPS 網址並點選「加入主畫面」，即可在手機上像原生 App 一樣開啟並接收背景推播通知！
+2. Render 請設定 `DATABASE_URL` 為現有 Supabase PostgreSQL 連線字串，並保留既有的 `JWT_SECRET`。正式站請使用 Web Service 的 HTTPS 網址。推播金鑰會保存在 Supabase。既有的 `VAPID_PUBLIC_KEY` 與 `VAPID_PRIVATE_KEY` 如已設定，請保留兩者。
+3. 部署完成後，在各裝置登入 HTTPS 網址，從基地的通知面板按「開啟系統通知」或「更新訂閱並測試」。iPhone 請先加入主畫面，再從主畫面開啟並授權。

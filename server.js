@@ -44,7 +44,7 @@ function loadOrCreateVapidKeys() {
   return keys;
 }
 
-const vapidKeys = loadOrCreateVapidKeys();
+let vapidKeys = loadOrCreateVapidKeys();
 webpush.setVapidDetails(process.env.VAPID_SUBJECT || 'mailto:admin@secretbase.local', vapidKeys.publicKey, vapidKeys.privateKey);
 
 // ---------------------------------------------------------
@@ -126,7 +126,16 @@ async function initStore() {
   db.pushSubscriptions ||= {};
   const missingCodes = db.bases.filter(base => !base.inviteCode);
   for (const base of missingCodes) base.inviteCode = generatePairingCode();
-  if (missingCodes.length) await saveDb(db);
+  let saveNeeded = missingCodes.length > 0;
+  if (pgPool && !(process.env.VAPID_PUBLIC_KEY && process.env.VAPID_PRIVATE_KEY)) {
+    if (!db.vapidKeys) {
+      db.vapidKeys = vapidKeys;
+      saveNeeded = true;
+    }
+    vapidKeys = db.vapidKeys;
+    webpush.setVapidDetails(process.env.VAPID_SUBJECT || 'mailto:admin@secretbase.local', vapidKeys.publicKey, vapidKeys.privateKey);
+  }
+  if (saveNeeded) await saveDb(db);
 }
 
 let saveQueue = Promise.resolve();
@@ -212,18 +221,39 @@ function enrichFriends(friends = []) {
 async function sendPushToHandle(handle, title, body) {
   const subs = db.pushSubscriptions[handle] || [];
   const payload = JSON.stringify({ title, body, url: './' });
-  const alive = [];
+  const expired = new Set();
   for (const sub of subs) {
-    try { await webpush.sendNotification(sub, payload); alive.push(sub); }
-    catch (err) { if (err.statusCode !== 404 && err.statusCode !== 410) alive.push(sub); }
+    try { await webpush.sendNotification(sub, payload, { TTL: 3600, timeout: 8000 }); }
+    catch (err) {
+      if (err.statusCode === 404 || err.statusCode === 410) expired.add(sub);
+      else console.error('推播服務回應:', err.statusCode || err.code || 'unknown');
+    }
   }
-  db.pushSubscriptions[handle] = alive;
-  await saveDb(db);
+  if (expired.size) {
+    db.pushSubscriptions[handle] = (db.pushSubscriptions[handle] || []).filter(sub => !expired.has(sub));
+    await saveDb(db);
+  }
 }
 
 async function notifyBaseMembers(base, actorHandle, title, body) {
   const targets = (base.memberHandles || []).filter(h => h !== actorHandle);
-  for (const h of targets) await sendPushToHandle(h, title, body);
+  await Promise.all(targets.map(handle => sendPushToHandle(handle, title, body)));
+}
+
+function publicBase(base) {
+  return {
+    ...base,
+    memberProfiles: (base.memberHandles || []).flatMap(handle => {
+      const user = db.users.find(account => account.handle === handle);
+      return user ? [{ handle, name: user.name, avatar: user.avatar, online: isHandleOnline(handle) }] : [];
+    })
+  };
+}
+
+function publishBase(base) {
+  for (const handle of base.memberHandles || []) {
+    io.to('account:' + handle).emit('base:updated', publicBase(base));
+  }
 }
 
 function getUserStatePayload(handle) {
@@ -239,7 +269,7 @@ function getUserStatePayload(handle) {
   );
   return {
     user: { handle: user.handle, name: user.name, avatar: user.avatar, bio: user.bio, friends: enrichFriends(user.friends) },
-    bases,
+    bases: bases.map(publicBase),
     incomingFriendRequests,
     outgoingFriendRequests,
     incomingBaseInvites
@@ -286,6 +316,26 @@ app.post('/api/auth/login', persist(async (req, res) => {
   const token = jwt.sign({ handle: user.handle, name: user.name }, JWT_SECRET, { expiresIn: '30d' });
   setSession(res, token);
   res.json(Object.assign({ token }, getUserStatePayload(user.handle)));
+}));
+
+app.patch('/api/profile', authMiddleware, persist(async (req, res) => {
+  const user = db.users.find(account => account.handle === req.user.handle);
+  if (!user) return res.status(401).json({ error: '請重新登入' });
+  const name = typeof req.body.name === 'string' ? req.body.name.trim() : user.name;
+  const avatar = typeof req.body.avatar === 'string' ? req.body.avatar : user.avatar;
+  if (!name || name.length > 40 || !avatar || avatar.length > 24 || /[<>&]/.test(avatar)) {
+    return res.status(400).json({ error: '請輸入有效的暱稱和頭像' });
+  }
+  user.name = name;
+  user.avatar = avatar;
+  const bases = db.bases.filter(base => (base.memberHandles || []).includes(user.handle));
+  for (const base of bases) {
+    base.members = base.memberHandles.map(handle => db.users.find(account => account.handle === handle)?.name || handle);
+  }
+  await saveDb(db);
+  for (const base of bases) publishBase(base);
+  for (const friend of user.friends || []) io.to('account:' + friend.handle).emit('requests:updated', { targetHandle: friend.handle });
+  res.json(getUserStatePayload(user.handle));
 }));
 
 app.get('/api/sync', authMiddleware, (req, res) => {
@@ -340,8 +390,12 @@ app.post('/api/friends/respond', authMiddleware, persist(async (req, res) => {
 app.delete('/api/friends/:handle', authMiddleware, persist(async (req, res) => {
   const user = db.users.find(u => u.handle === req.user.handle);
   if (!user) return res.status(404).json({ error: '找不到使用者' });
-  user.friends = user.friends.filter(f => f.handle !== normalizeHandle(req.params.handle));
+  const handle = normalizeHandle(req.params.handle);
+  const friend = db.users.find(account => account.handle === handle);
+  user.friends = user.friends.filter(f => f.handle !== handle);
+  if (friend) friend.friends = friend.friends.filter(f => f.handle !== user.handle);
   await saveDb(db);
+  io.to('account:' + handle).emit('requests:updated', { targetHandle: handle });
   res.json(getUserStatePayload(req.user.handle));
 }));
 
@@ -369,7 +423,7 @@ app.post('/api/bases/:id/regen-code', authMiddleware, persist(async (req, res) =
   if (!base || !(base.memberHandles || []).includes(req.user.handle)) return res.status(403).json({ error: '無權限' });
   base.inviteCode = generatePairingCode();
   await saveDb(db);
-  io.to(base.id).emit('base:updated', base);
+  publishBase(base);
   res.json({ inviteCode: base.inviteCode });
 }));
 
@@ -398,7 +452,8 @@ app.post('/api/bases/:id/invite', authMiddleware, persist(async (req, res) => {
   const fromUser = db.users.find(u => u.handle === req.user.handle);
   const base = db.bases.find(b => b.id === req.params.id);
   const toHandle = normalizeHandle(req.body.toHandle);
-  if (!base || !(base.memberHandles || []).includes(fromUser.handle)) return res.status(403).json({ error: '無權限' });
+  if (!fromUser || !base || !(base.memberHandles || []).includes(fromUser.handle)) return res.status(403).json({ error: '無權限' });
+  if (!db.users.some(account => account.handle === toHandle)) return res.status(404).json({ error: '找不到受邀帳號' });
   if ((base.memberHandles || []).includes(toHandle)) return res.status(409).json({ error: '對方已經在此基地內' });
   if (db.baseInvites.some(i => i.baseId === base.id && i.toHandle === toHandle && i.type === 'invite')) {
     return res.status(409).json({ error: '已發送過基地邀請，等待對方同意' });
@@ -425,9 +480,9 @@ app.post('/api/bases/invites/respond', authMiddleware, persist(async (req, res) 
     const joinUser = db.users.find(u => u.handle === joinHandle);
     if (joinUser && !(base.memberHandles || []).includes(joinUser.handle)) {
       base.memberHandles.push(joinUser.handle);
-      if (!base.members.includes(joinUser.name)) base.members.push(joinUser.name);
-      base.type = `${base.members.length} 人共享基地`;
-      io.to(base.id).emit('base:updated', base);
+      base.members.push(joinUser.name);
+      base.type = `${base.memberHandles.length} 人共享基地`;
+      publishBase(base);
       notifyBaseMembers(base, req.user.handle, `⛺ ${base.name}`, `${joinUser.name} 已正式加入共用基地！`).catch(err => console.error('推播失敗:', err.message));
     }
   }
@@ -441,41 +496,98 @@ app.put('/api/bases/:id', authMiddleware, persist(async (req, res) => {
   if (idx < 0) return res.status(404).json({ error: '找不到此基地' });
   const existing = db.bases[idx];
   if (!(existing.memberHandles || []).includes(req.user.handle)) return res.status(403).json({ error: '無權限' });
-  db.bases[idx] = Object.assign({}, existing, req.body.base, {
+  const patch = { ...req.body.base };
+  delete patch.memberProfiles;
+  const newNotices = (Array.isArray(patch.notifications) ? patch.notifications : [])
+    .filter(notice => !existing.notifications?.some(saved => saved.id === notice.id));
+  if (Array.isArray(patch.notifications)) {
+    const notices = new Map((existing.notifications || []).map(notice => [notice.id, notice]));
+    for (const notice of patch.notifications) {
+      const saved = notices.get(notice.id);
+      if (saved) notices.set(notice.id, {
+        ...saved, readBy: [...new Set([...(saved.readBy || []), ...(notice.readBy || [])])]
+      });
+    }
+    patch.notifications = [...newNotices, ...notices.values()].slice(0, 40);
+  }
+  if (Array.isArray(patch.chats)) {
+    const chats = new Map((existing.chats || []).map(chat => [chat.id, chat]));
+    for (const chat of patch.chats) if (!chats.has(chat.id)) chats.set(chat.id, chat);
+    patch.chats = [...chats.values()];
+  }
+  db.bases[idx] = Object.assign({}, existing, patch, {
     id: existing.id, inviteCode: existing.inviteCode, ownerHandle: existing.ownerHandle,
     members: existing.members, memberHandles: existing.memberHandles, type: existing.type
   });
   await saveDb(db);
-  io.to(existing.id).emit('base:updated', db.bases[idx]);
-  if (req.body.activityText) {
-    await notifyBaseMembers(db.bases[idx], req.user.handle, `⛺ ${db.bases[idx].name}｜${req.user.name}`, req.body.activityText);
+  publishBase(db.bases[idx]);
+  if (newNotices.length) {
+    const notices = newNotices.filter(notice => notice.sendSystemAlert !== false);
+    const body = notices.map(notice => [notice.icon, notice.text].join(' ')).join('\n').slice(0, 500);
+    if (body) notifyBaseMembers(db.bases[idx], req.user.handle, `⛺ ${db.bases[idx].name}｜${req.user.name}`, body)
+      .catch(err => console.error('推播失敗:', err.message));
   }
-  res.json({ base: db.bases[idx] });
+  res.json({ base: publicBase(db.bases[idx]) });
 }));
 
 app.get('/api/push/vapid-public-key', (req, res) => res.json({ publicKey: vapidKeys.publicKey }));
-app.post('/api/push/subscribe', authMiddleware, (req, res) => {
+app.post('/api/push/subscribe', authMiddleware, persist(async (req, res) => {
   const sub = req.body.subscription;
-  if (!sub || !sub.endpoint) return res.status(400).json({ error: '無效的推播訂閱' });
+  let endpoint;
+  try { endpoint = new URL(sub?.endpoint); } catch {}
+  const pushHosts = ['fcm.googleapis.com', 'updates.push.services.mozilla.com', 'web.push.apple.com', 'notify.windows.com'];
+  if (endpoint?.protocol !== 'https:' || endpoint.port || endpoint.username || endpoint.password ||
+      !pushHosts.some(host => endpoint.hostname === host || endpoint.hostname.endsWith('.' + host)) ||
+      typeof sub.keys?.p256dh !== 'string' || typeof sub.keys?.auth !== 'string') {
+    return res.status(400).json({ error: '無效的推播訂閱' });
+  }
   const list = db.pushSubscriptions[req.user.handle] || [];
-  if (!list.some(s => s.endpoint === sub.endpoint)) list.push(sub);
-  db.pushSubscriptions[req.user.handle] = list;
-  saveDb(db);
+  if (list.some(item => item.endpoint === sub.endpoint && item.keys?.auth === sub.keys.auth && item.keys?.p256dh === sub.keys.p256dh) &&
+      !Object.entries(db.pushSubscriptions).some(([handle, items]) => handle !== req.user.handle && items.some(item => item.endpoint === sub.endpoint))) {
+    return res.json({ ok: true });
+  }
+  for (const [handle, subscriptions] of Object.entries(db.pushSubscriptions)) {
+    db.pushSubscriptions[handle] = subscriptions.filter(item => item.endpoint !== sub.endpoint);
+  }
+  db.pushSubscriptions[req.user.handle] = [...list.filter(item => item.endpoint !== sub.endpoint), sub];
+  await saveDb(db);
   res.json({ ok: true });
-});
+}));
+
+app.post('/api/push/test', authMiddleware, persist(async (req, res) => {
+  const subscription = (db.pushSubscriptions[req.user.handle] || []).find(sub => sub.endpoint === req.body.endpoint);
+  if (!subscription) return res.status(404).json({ error: '找不到這台裝置的推播訂閱' });
+  try {
+    await webpush.sendNotification(subscription, JSON.stringify({
+      title: '⛺ 秘密基地', body: '背景推播已開啟', url: './'
+    }), { TTL: 3600, timeout: 8000 });
+  } catch (err) {
+    console.error('測試推播服務回應:', err.statusCode || err.code || 'unknown');
+    return res.status(502).json({ error: '推播服務未接受測試通知，請稍後再試' });
+  }
+  res.json({ ok: true });
+}));
 
 io.on('connection', socket => {
-  socket.on('user:online', ({ handle }) => {
-    const h = normalizeHandle(handle); if (!h) return;
-    socket.data.handle = h;
-    if (!onlineSockets.has(h)) onlineSockets.set(h, new Set());
-    onlineSockets.get(h).add(socket.id);
-    io.emit('presence:update', { onlineHandles: getOnlineHandleList() });
-  });
-  socket.on('room:join', ({ baseId, handle, name }) => {
+  const cookie = /(?:^|;\s*)sb_session=([^;]+)/.exec(socket.request.headers.cookie || '');
+  let user;
+  try {
+    const token = jwt.verify(cookie?.[1], JWT_SECRET);
+    user = db.users.find(account => account.handle === token.handle);
+  } catch {}
+  if (!user) return socket.disconnect(true);
+  const h = user.handle;
+  socket.data.handle = h;
+  socket.join('account:' + h);
+  if (!onlineSockets.has(h)) onlineSockets.set(h, new Set());
+  onlineSockets.get(h).add(socket.id);
+  io.emit('presence:update', { onlineHandles: getOnlineHandleList() });
+  socket.on('room:join', ({ baseId }) => {
+    if (!db.bases.some(base => base.id === baseId && (base.memberHandles || []).includes(h))) return;
+    if (socket.data.baseId) socket.leave(socket.data.baseId);
     socket.join(baseId);
-    socket.data = Object.assign({}, socket.data, { baseId, handle: normalizeHandle(handle), name });
-    socket.to(baseId).emit('peer:joined', { socketId: socket.id, handle, name });
+    socket.data = Object.assign({}, socket.data, { baseId, name: user.name });
+    socket.to(baseId).emit('peer:joined', { socketId: socket.id, handle: h, name: user.name });
   });
   socket.on('char:move', ({ baseId, handle, x, y }) => socket.to(baseId).emit('char:moved', { handle, x, y }));
   socket.on('rtc:offer', ({ to, offer }) => io.to(to).emit('rtc:offer', { from: socket.id, name: socket.data.name, offer }));
