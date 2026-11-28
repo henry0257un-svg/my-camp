@@ -252,7 +252,7 @@
           <form id="auth-login-form" class="space-y-3">
             <div>
               <label class="block text-xs text-[#fde68a] mb-1">玩家帳號 ID</label>
-              <input id="login-handle" type="text" autocapitalize="none" autocorrect="off" spellcheck="false" required placeholder="例如：@ayu_photo 或 @xiaoqing" class="w-full bg-[#0e0a16] border-2 border-[#5a4e7d] focus:border-[#f43f5e] text-[#fef3dc] rounded px-3 py-2 text-sm focus:outline-none" />
+              <input id="login-handle" type="text" required placeholder="例如：@ayu_photo 或 @xiaoqing" class="w-full bg-[#0e0a16] border-2 border-[#5a4e7d] focus:border-[#f43f5e] text-[#fef3dc] rounded px-3 py-2 text-sm focus:outline-none" />
             </div>
             <div>
               <label class="block text-xs text-[#fde68a] mb-1">通關密碼</label>
@@ -280,7 +280,7 @@
               </div>
               <div>
                 <label class="block text-xs text-[#fde68a] mb-1">帳號 ID</label>
-                <input id="reg-handle" type="text" autocapitalize="none" autocorrect="off" spellcheck="false" required placeholder="例如：@jay_camp" class="w-full bg-[#0e0a16] border-2 border-[#5a4e7d] text-[#fef3dc] rounded px-3 py-2 text-sm" />
+                <input id="reg-handle" type="text" required placeholder="例如：@jay_camp" class="w-full bg-[#0e0a16] border-2 border-[#5a4e7d] text-[#fef3dc] rounded px-3 py-2 text-sm" />
               </div>
             </div>
             <div>
@@ -1783,6 +1783,51 @@
       document.getElementById('btn-mark-read').addEventListener('click', () => { markAllNotifsRead(base); renderActiveModal(); });
     }
 
+    function regenBaseCode(baseId) {
+      const b = state.bases.find(x => x.id === baseId);
+      if (!b) return;
+      b.inviteCode = generatePairingCode();
+      savePersistedData(); renderActiveModal();
+      showToast(`已產生新的基地配對碼：${b.inviteCode}`);
+    }
+
+    function joinBaseByCode(code) {
+      const user = getCurrentUser();
+      const target = state.bases.find(b => b.inviteCode === code);
+      if (!target) { showToast(`找不到配對碼為「${code}」的基地`); return; }
+      if ((target.memberHandles || []).includes(user.handle)) { showToast(`你已經在「${target.name}」裡面了`); return; }
+      if (state.baseInvites.some(i => i.baseId === target.id && i.fromHandle === user.handle && i.type === 'join_request')) {
+        showToast('已送出加入申請，等待基地擁有者同意'); return;
+      }
+      const ownerHandle = target.ownerHandle || target.memberHandles[0];
+      state.baseInvites.unshift({
+        id: 'bi-' + Date.now(), type: 'join_request',
+        baseId: target.id, baseName: target.name, baseIcon: target.icon, baseCode: target.inviteCode,
+        fromHandle: user.handle, fromName: user.name, fromAvatar: user.avatar,
+        toHandle: ownerHandle, createdAt: new Date().toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit', hour12: false })
+      });
+      savePersistedData(); renderRoom(); renderActiveModal();
+      showToast(`已送出加入「${target.name}」的申請，等對方同意即可進入！`);
+    }
+
+    function createNewBase(name, icon) {
+      const user = getCurrentUser(), code = generatePairingCode();
+      const newBase = {
+        id: 'base-' + Date.now(), name, icon, type: '私人基地（僅自己）',
+        ownerHandle: user.handle, inviteCode: code,
+        memberHandles: [user.handle], members: [user.name], memberStatus: {},
+        tools: ['calendar', 'map', 'focus', 'poll', 'ledger'],
+        deskNote: { author: user.name, text: `歡迎來到「${name}」！配對碼：${code}` },
+        stickies: [], album: [], notifications: [], unreadChat: 0,
+        chats: [{ id: 'ch-' + Date.now(), sender: user.name, time: '剛剛', text: `建立了「${name}」（配對碼 ${code}）` }],
+        calendarPolls: [], calendarEvents: [], places: [], expenses: [], polls: [], focusPeers: [], files: [], gear: [],
+        whiteboard: { cards: [], strokes: [] }
+      };
+      state.bases.push(newBase); state.activeBaseId = newBase.id;
+      savePersistedData(); renderRoom(); renderActiveModal();
+      showToast(`⛺ 已建立「${name}」，隨機配對碼：${code}`);
+    }
+
     function renderBasesModal(body) {
       const user = getCurrentUser(), myBases = getUserBases(), curBase = getBase();
       const pendingBI = getIncomingBaseInvites(user.handle);
@@ -1847,29 +1892,10 @@
       `;
 
       document.getElementById('btn-copy-bcode').addEventListener('click', () => copyTextSafe(curBase.inviteCode));
-      document.getElementById('btn-regen-bcode').addEventListener('click', () => {
-        curBase.inviteCode = generatePairingCode();
-        savePersistedData(); renderActiveModal();
-        showToast(`已產生新的基地配對碼：${curBase.inviteCode}`);
-      });
+      document.getElementById('btn-regen-bcode').addEventListener('click', () => regenBaseCode(curBase.id));
       document.getElementById('join-by-code-form').addEventListener('submit', e => {
         e.preventDefault();
-        const code = document.getElementById('join-code-input').value.trim().toUpperCase();
-        const target = state.bases.find(b => b.inviteCode === code);
-        if (!target) { showToast(`找不到配對碼為「${code}」的基地`); return; }
-        if ((target.memberHandles || []).includes(user.handle)) { showToast(`你已經在「${target.name}」裡面了`); return; }
-        if (state.baseInvites.some(i => i.baseId === target.id && i.fromHandle === user.handle && i.type === 'join_request')) {
-          showToast('已送出加入申請，等待基地擁有者同意'); return;
-        }
-        const ownerHandle = target.ownerHandle || target.memberHandles[0];
-        state.baseInvites.unshift({
-          id: 'bi-' + Date.now(), type: 'join_request',
-          baseId: target.id, baseName: target.name, baseIcon: target.icon, baseCode: target.inviteCode,
-          fromHandle: user.handle, fromName: user.name, fromAvatar: user.avatar,
-          toHandle: ownerHandle, createdAt: new Date().toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit', hour12: false })
-        });
-        savePersistedData(); renderRoom(); renderActiveModal();
-        showToast(`已送出加入「${target.name}」的申請，等對方同意即可進入！`);
+        joinBaseByCode(document.getElementById('join-code-input').value.trim().toUpperCase());
       });
       body.querySelectorAll('[data-bm-accept]').forEach(btn => btn.addEventListener('click', () => respondBaseInvite(btn.dataset.bmAccept, true)));
       body.querySelectorAll('[data-bm-reject]').forEach(btn => btn.addEventListener('click', () => respondBaseInvite(btn.dataset.bmReject, false)));
@@ -1877,21 +1903,7 @@
       document.getElementById('create-base-form').addEventListener('submit', e => {
         e.preventDefault();
         const name = document.getElementById('new-base-name').value.trim(); if (!name) return;
-        const icon = document.getElementById('new-base-icon').value, code = generatePairingCode();
-        const newBase = {
-          id: 'base-' + Date.now(), name, icon, type: '私人基地（僅自己）',
-          ownerHandle: user.handle, inviteCode: code,
-          memberHandles: [user.handle], members: [user.name], memberStatus: {},
-          tools: ['calendar', 'map', 'focus', 'poll', 'ledger'],
-          deskNote: { author: user.name, text: `歡迎來到「${name}」！配對碼：${code}` },
-          stickies: [], album: [], notifications: [], unreadChat: 0,
-          chats: [{ id: 'ch-' + Date.now(), sender: user.name, time: '剛剛', text: `建立了「${name}」（配對碼 ${code}）` }],
-          calendarPolls: [], calendarEvents: [], places: [], expenses: [], polls: [], focusPeers: [], files: [], gear: [],
-          whiteboard: { cards: [], strokes: [] }
-        };
-        state.bases.push(newBase); state.activeBaseId = newBase.id;
-        savePersistedData(); renderRoom(); renderActiveModal();
-        showToast(`⛺ 已建立「${name}」，隨機配對碼：${code}`);
+        createNewBase(name, document.getElementById('new-base-icon').value);
       });
     }
 
@@ -1917,6 +1929,32 @@
       const acc = state.accounts.find(a => a.handle === f.handle);
       if (acc && typeof acc.online === 'boolean') return acc.online;
       return Boolean(f.online);
+    }
+
+    function respondFriendRequest(requestId, accept) {
+      const idx = state.friendRequests.findIndex(r => r.id === requestId);
+      if (idx < 0) return;
+      const r = state.friendRequests[idx];
+      state.friendRequests.splice(idx, 1);
+      if (accept) {
+        const u1 = state.accounts.find(a => a.handle === r.fromHandle);
+        const u2 = state.accounts.find(a => a.handle === r.toHandle);
+        if (u1 && u2) {
+          if (!u1.friends.some(f => f.handle === u2.handle)) u1.friends.push({ handle: u2.handle, name: u2.name, avatar: u2.avatar, tag: '好友', online: Boolean(u2.online), statusText: '在線中' });
+          if (!u2.friends.some(f => f.handle === u1.handle)) u2.friends.push({ handle: u1.handle, name: u1.name, avatar: u1.avatar, tag: '好友', online: Boolean(u1.online), statusText: '在線中' });
+        }
+        showToast(`🤝 已同意 ${r.fromName} 的好友邀請！`);
+      } else {
+        showToast('已婉拒好友邀請');
+      }
+      savePersistedData(); renderRoom(); renderActiveModal();
+    }
+
+    function removeFriendByHandle(handle) {
+      const user = getCurrentUser();
+      user.friends = user.friends.filter(f => f.handle !== handle);
+      savePersistedData(); renderRoom(); renderActiveModal();
+      showToast('已移除好友');
     }
 
     function sendFriendRequestByHandle(rawHandle) {
@@ -2048,7 +2086,7 @@
           <form id="fm-add-form" class="bg-[#1c182e] border border-[#4c436b] rounded p-3.5 space-y-2">
             <div class="text-xs font-bold text-[#fde68a]">➕ 用帳號 ID 發送好友邀請（需對方同意才會成為好友）</div>
             <div class="flex flex-col sm:flex-row gap-2">
-              <input id="fm-handle-input" type="text" autocapitalize="none" autocorrect="off" spellcheck="false" required placeholder="輸入對方 @帳號ID（例：@xiaoqing）" class="flex-1 text-sm bg-[#0f0d1a] border border-[#5a4e7d] text-[#fef3dc] rounded px-3 py-1.5" />
+              <input id="fm-handle-input" type="text" required placeholder="輸入對方 @帳號ID（例：@xiaoqing）" class="flex-1 text-sm bg-[#0f0d1a] border border-[#5a4e7d] text-[#fef3dc] rounded px-3 py-1.5" />
               <button type="submit" class="px-4 py-1.5 bg-[#d97706] text-[#140e06] text-xs font-bold rpg-btn">發送好友邀請</button>
             </div>
             ${outgoingFR.length ? `<div class="text-[11px] text-[#aba2c4] pt-1">📤 等待對方同意：${outgoingFR.map(r => `${escapeHtml(r.toName)}(${escapeHtml(r.toHandle)})`).join('、')}</div>` : ''}
@@ -2101,33 +2139,12 @@
       `;
 
       body.querySelectorAll('[data-ffilter]').forEach(btn => btn.addEventListener('click', () => { friendFilter = btn.dataset.ffilter; renderActiveModal(); }));
-      body.querySelectorAll('[data-fr-accept]').forEach(btn => btn.addEventListener('click', () => {
-        const idx = state.friendRequests.findIndex(r => r.id === btn.dataset.frAccept);
-        if (idx < 0) return;
-        const r = state.friendRequests[idx];
-        state.friendRequests.splice(idx, 1);
-        const u1 = state.accounts.find(a => a.handle === r.fromHandle);
-        const u2 = state.accounts.find(a => a.handle === r.toHandle);
-        if (u1 && u2) {
-          if (!u1.friends.some(f => f.handle === u2.handle)) u1.friends.push({ handle: u2.handle, name: u2.name, avatar: u2.avatar, tag: '好友', online: Boolean(u2.online), statusText: '在線中' });
-          if (!u2.friends.some(f => f.handle === u1.handle)) u2.friends.push({ handle: u1.handle, name: u1.name, avatar: u1.avatar, tag: '好友', online: Boolean(u1.online), statusText: '在線中' });
-        }
-        savePersistedData(); renderRoom(); renderActiveModal();
-        showToast(`🤝 已同意 ${r.fromName} 的好友邀請！`);
-      }));
-      body.querySelectorAll('[data-fr-reject]').forEach(btn => btn.addEventListener('click', () => {
-        state.friendRequests = state.friendRequests.filter(r => r.id !== btn.dataset.frReject);
-        savePersistedData(); renderRoom(); renderActiveModal();
-        showToast('已婉拒好友邀請');
-      }));
+      body.querySelectorAll('[data-fr-accept]').forEach(btn => btn.addEventListener('click', () => respondFriendRequest(btn.dataset.frAccept, true)));
+      body.querySelectorAll('[data-fr-reject]').forEach(btn => btn.addEventListener('click', () => respondFriendRequest(btn.dataset.frReject, false)));
       body.querySelectorAll('[data-bi-accept]').forEach(btn => btn.addEventListener('click', () => respondBaseInvite(btn.dataset.biAccept, true)));
       body.querySelectorAll('[data-bi-reject]').forEach(btn => btn.addEventListener('click', () => respondBaseInvite(btn.dataset.biReject, false)));
       body.querySelectorAll('[data-fm-invite]').forEach(btn => btn.addEventListener('click', () => sendBaseInviteToFriend(btn.dataset.fmInvite)));
-      body.querySelectorAll('[data-fm-remove]').forEach(btn => btn.addEventListener('click', () => {
-        user.friends = user.friends.filter(f => f.handle !== btn.dataset.fmRemove);
-        savePersistedData(); renderRoom(); renderActiveModal();
-        showToast('已移除好友');
-      }));
+      body.querySelectorAll('[data-fm-remove]').forEach(btn => btn.addEventListener('click', () => removeFriendByHandle(btn.dataset.fmRemove)));
       document.getElementById('fm-add-form').addEventListener('submit', e => {
         e.preventDefault();
         sendFriendRequestByHandle(document.getElementById('fm-handle-input').value);
@@ -2458,31 +2475,20 @@
 
   <script src="/socket.io/socket.io.js"></script>
   <script>
-    // =========================================================
-    // PRODUCTION CLOUD SYNC BRIDGE (CONNECTS SAFARI & iOS PWA TO SERVER + SUPABASE)
-    // =========================================================
     (function () {
       const TOKEN_KEY = 'sb_cloud_jwt_token';
       let cloudAvailable = false;
       let socket = null;
       let syncTimer = null;
 
-      function getToken() {
-        try { return localStorage.getItem(TOKEN_KEY) || ''; } catch (e) { return ''; }
-      }
-      function setToken(t) {
-        try { if (t) localStorage.setItem(TOKEN_KEY, t); else localStorage.removeItem(TOKEN_KEY); } catch (e) {}
-      }
+      function getToken() { try { return localStorage.getItem(TOKEN_KEY) || ''; } catch (e) { return ''; } }
+      function setToken(t) { try { if (t) localStorage.setItem(TOKEN_KEY, t); else localStorage.removeItem(TOKEN_KEY); } catch (e) {} }
 
       async function api(path, method = 'GET', body = null) {
         const headers = { 'Content-Type': 'application/json' };
         const tok = getToken();
         if (tok) headers['Authorization'] = 'Bearer ' + tok;
-        const res = await fetch(path, {
-          method,
-          headers,
-          body: body ? JSON.stringify(body) : null
-        });
+        const res = await fetch(path, { method, headers, body: body ? JSON.stringify(body) : null });
         const data = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
         return data;
@@ -2501,16 +2507,12 @@
             if (bi >= 0) state.bases[bi] = serverBase;
             else state.bases.push(serverBase);
           });
-          // Keep bases belonging to this user synced with server
           const myIds = new Set(payload.bases.map(b => b.id));
           state.bases = state.bases.filter(b => myIds.has(b.id) || !(b.memberHandles || []).includes(payload.user.handle));
         }
 
         if (Array.isArray(payload.incomingFriendRequests) || Array.isArray(payload.outgoingFriendRequests)) {
-          state.friendRequests = [
-            ...(payload.incomingFriendRequests || []),
-            ...(payload.outgoingFriendRequests || [])
-          ];
+          state.friendRequests = [...(payload.incomingFriendRequests || []), ...(payload.outgoingFriendRequests || [])];
         }
         if (Array.isArray(payload.incomingBaseInvites)) {
           state.baseInvites = payload.incomingBaseInvites;
@@ -2538,7 +2540,7 @@
             base,
             activityText: actText || undefined
           }).catch(() => {});
-        }, 180);
+        }, 160);
       };
 
       const origPushActivity = window.pushBaseActivity;
@@ -2559,17 +2561,14 @@
         socket.on('presence:update', ({ onlineHandles }) => {
           const onlineSet = new Set(onlineHandles || []);
           const u = getCurrentUser();
-          if (u && Array.isArray(u.friends)) {
-            u.friends.forEach(f => { f.online = onlineSet.has(f.handle); });
-          }
+          if (u && Array.isArray(u.friends)) u.friends.forEach(f => { f.online = onlineSet.has(f.handle); });
           state.accounts.forEach(a => { a.online = onlineSet.has(a.handle); });
           if (getCurrentUser()) renderRoom();
           if (state.activeModal === 'friends') renderActiveModal();
         });
         socket.on('base:updated', updatedBase => {
           const idx = state.bases.findIndex(b => b.id === updatedBase.id);
-          if (idx >= 0) state.bases[idx] = updatedBase;
-          else state.bases.push(updatedBase);
+          if (idx >= 0) state.bases[idx] = updatedBase; else state.bases.push(updatedBase);
           savePersistedDataLocalOnly();
           if (getCurrentUser()) renderRoom();
           if (state.activeModal && state.activeModal !== 'whiteboard') renderActiveModal();
@@ -2584,68 +2583,46 @@
         });
       }
 
-      // Hook Login Form to Server API
+      // Auth form hooks
       const loginForm = document.getElementById('auth-login-form');
       if (loginForm) {
         loginForm.addEventListener('submit', async e => {
           if (!cloudAvailable) return;
-          e.stopImmediatePropagation();
-          e.preventDefault();
+          e.stopImmediatePropagation(); e.preventDefault();
           const handle = normalizeHandle(document.getElementById('login-handle').value);
           const password = document.getElementById('login-password').value;
           try {
             const data = await api('/api/auth/login', 'POST', { handle, password });
-            setToken(data.token);
-            setAuthError('');
-            applyCloudPayload(data);
-            syncSessionView();
-            connectSocket(data.user.handle);
+            setToken(data.token); setAuthError(''); applyCloudPayload(data); syncSessionView(); connectSocket(data.user.handle);
             showToast(`歡迎回來，${data.user.avatar} ${data.user.name}！`);
-          } catch (err) {
-            setAuthError(err.message);
-          }
+          } catch (err) { setAuthError(err.message); }
         }, true);
       }
 
-      // Hook Register Form to Server API
       const regForm = document.getElementById('auth-register-form');
       if (regForm) {
         regForm.addEventListener('submit', async e => {
           if (!cloudAvailable) return;
-          e.stopImmediatePropagation();
-          e.preventDefault();
+          e.stopImmediatePropagation(); e.preventDefault();
           const name = document.getElementById('reg-name').value.trim();
           const handle = normalizeHandle(document.getElementById('reg-handle').value);
           const password = document.getElementById('reg-password').value;
           try {
             const data = await api('/api/auth/register', 'POST', { name, handle, password, avatar: regSelectedAvatar });
-            setToken(data.token);
-            setAuthError('');
-            applyCloudPayload(data);
-            syncSessionView();
-            connectSocket(data.user.handle);
+            setToken(data.token); setAuthError(''); applyCloudPayload(data); syncSessionView(); connectSocket(data.user.handle);
             showToast(`⛺ 帳號已永久保存，歡迎 ${name}！`);
-          } catch (err) {
-            setAuthError(err.message);
-          }
+          } catch (err) { setAuthError(err.message); }
         }, true);
       }
 
-      // Override loginAs (quick demo login) to authenticate with server too
       const origLoginAs = window.loginAs;
       window.loginAs = async function (handle) {
         if (!cloudAvailable) return origLoginAs(handle);
         try {
           const data = await api('/api/auth/login', 'POST', { handle, password: '1234' });
-          setToken(data.token);
-          setAuthError('');
-          applyCloudPayload(data);
-          syncSessionView();
-          connectSocket(data.user.handle);
+          setToken(data.token); setAuthError(''); applyCloudPayload(data); syncSessionView(); connectSocket(data.user.handle);
           showToast(`歡迎回來，${data.user.avatar} ${data.user.name}！`);
-        } catch (err) {
-          setAuthError('此帳號請使用上方密碼登入');
-        }
+        } catch (err) { setAuthError('此帳號請使用上方密碼登入'); }
       };
 
       const origLogout = window.logoutUser;
@@ -2655,15 +2632,70 @@
         origLogout();
       };
 
-      // Override Friend Request / Base Invite / Join-by-Code helpers when connected to cloud
+      // Friend Requests & Removal
       const origSendFR = window.sendFriendRequestByHandle;
       window.sendFriendRequestByHandle = async function (rawHandle) {
         if (!cloudAvailable || !getToken()) return origSendFR(rawHandle);
         try {
           const data = await api('/api/friends/request', 'POST', { handle: rawHandle });
-          applyCloudPayload(data);
-          renderRoom(); renderActiveModal();
+          applyCloudPayload(data); renderRoom(); renderActiveModal();
           showToast('已發送好友邀請，等待對方同意！');
+        } catch (err) { showToast(err.message); }
+      };
+
+      const origRespondFR = window.respondFriendRequest;
+      window.respondFriendRequest = async function (requestId, accept) {
+        if (!cloudAvailable || !getToken()) return origRespondFR(requestId, accept);
+        try {
+          const data = await api('/api/friends/respond', 'POST', { requestId, accept });
+          applyCloudPayload(data); renderRoom(); renderActiveModal();
+          showToast(accept ? '🤝 已同意成為好友！' : '已婉拒好友邀請');
+        } catch (err) { showToast(err.message); }
+      };
+
+      const origRemoveFR = window.removeFriendByHandle;
+      window.removeFriendByHandle = async function (handle) {
+        if (!cloudAvailable || !getToken()) return origRemoveFR(handle);
+        try {
+          const data = await api('/api/friends/' + encodeURIComponent(handle), 'DELETE');
+          applyCloudPayload(data); renderRoom(); renderActiveModal();
+          showToast('已移除好友');
+        } catch (err) { showToast(err.message); }
+      };
+
+      // Shared Base Creation, Random Pairing Code, Join-by-Code, Invite & Respond
+      const origCreateBase = window.createNewBase;
+      window.createNewBase = async function (name, icon) {
+        if (!cloudAvailable || !getToken()) return origCreateBase(name, icon);
+        try {
+          const res = await api('/api/bases', 'POST', { name, icon });
+          if (res.sync) applyCloudPayload(res.sync);
+          if (res.base) state.activeBaseId = res.base.id;
+          savePersistedDataLocalOnly(); renderRoom(); renderActiveModal();
+          showToast(`⛺ 已建立「${name}」，隨機配對碼：${res.base.inviteCode}`);
+        } catch (err) { showToast(err.message); }
+      };
+
+      const origRegenCode = window.regenBaseCode;
+      window.regenBaseCode = async function (baseId) {
+        if (!cloudAvailable || !getToken()) return origRegenCode(baseId);
+        try {
+          const res = await api('/api/bases/' + encodeURIComponent(baseId) + '/regen-code', 'POST');
+          const b = state.bases.find(x => x.id === baseId);
+          if (b && res.inviteCode) b.inviteCode = res.inviteCode;
+          savePersistedDataLocalOnly(); renderActiveModal();
+          showToast(`已產生新的基地配對碼：${res.inviteCode}`);
+        } catch (err) { showToast(err.message); }
+      };
+
+      const origJoinByCode = window.joinBaseByCode;
+      window.joinBaseByCode = async function (code) {
+        if (!cloudAvailable || !getToken()) return origJoinByCode(code);
+        try {
+          const res = await api('/api/bases/join-by-code', 'POST', { code });
+          if (res.sync) applyCloudPayload(res.sync);
+          renderRoom(); renderActiveModal();
+          showToast(`已送出加入「${res.baseName}」的申請，等對方同意即可進入！`);
         } catch (err) { showToast(err.message); }
       };
 
@@ -2672,8 +2704,7 @@
         if (!cloudAvailable || !getToken()) return origSendBI(toHandle);
         try {
           const data = await api('/api/bases/' + encodeURIComponent(getBase().id) + '/invite', 'POST', { toHandle });
-          applyCloudPayload(data);
-          renderRoom(); renderActiveModal();
+          applyCloudPayload(data); renderRoom(); renderActiveModal();
           showToast('已發送共用基地邀請！');
         } catch (err) { showToast(err.message); }
       };
@@ -2683,13 +2714,12 @@
         if (!cloudAvailable || !getToken()) return origRespondBI(inviteId, accept);
         try {
           const data = await api('/api/bases/invites/respond', 'POST', { inviteId, accept });
-          applyCloudPayload(data);
-          renderRoom(); renderActiveModal();
+          applyCloudPayload(data); renderRoom(); renderActiveModal();
           showToast(accept ? '✅ 已同意加入共用基地！' : '已婉拒');
         } catch (err) { showToast(err.message); }
       };
 
-      // Probe server on startup & auto-restore session in both Safari and iOS Home Screen PWA!
+      // Probe server on startup & auto-restore session
       fetch('/api/push/vapid-public-key')
         .then(r => r.ok ? r.json() : null)
         .then(async info => {
@@ -2702,9 +2732,7 @@
               applyCloudPayload(syncData);
               syncSessionView();
               connectSocket(syncData.user.handle);
-            } catch (e) {
-              setToken('');
-            }
+            } catch (e) { setToken(''); }
           }
         })
         .catch(() => {});
