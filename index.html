@@ -252,7 +252,7 @@
           <form id="auth-login-form" class="space-y-3">
             <div>
               <label class="block text-xs text-[#fde68a] mb-1">玩家帳號 ID</label>
-              <input id="login-handle" type="text" required placeholder="例如：ayu_photo 或 xiaoqing" class="w-full bg-[#0e0a16] border-2 border-[#5a4e7d] focus:border-[#f43f5e] text-[#fef3dc] rounded px-3 py-2 text-sm focus:outline-none" />
+              <input id="login-handle" type="text" autocapitalize="none" autocorrect="off" spellcheck="false" required placeholder="例如：@ayu_photo 或 @xiaoqing" class="w-full bg-[#0e0a16] border-2 border-[#5a4e7d] focus:border-[#f43f5e] text-[#fef3dc] rounded px-3 py-2 text-sm focus:outline-none" />
             </div>
             <div>
               <label class="block text-xs text-[#fde68a] mb-1">通關密碼</label>
@@ -280,7 +280,7 @@
               </div>
               <div>
                 <label class="block text-xs text-[#fde68a] mb-1">帳號 ID</label>
-                <input id="reg-handle" type="text" required placeholder="例如：jay_camp" class="w-full bg-[#0e0a16] border-2 border-[#5a4e7d] text-[#fef3dc] rounded px-3 py-2 text-sm" />
+                <input id="reg-handle" type="text" autocapitalize="none" autocorrect="off" spellcheck="false" required placeholder="例如：@jay_camp" class="w-full bg-[#0e0a16] border-2 border-[#5a4e7d] text-[#fef3dc] rounded px-3 py-2 text-sm" />
               </div>
             </div>
             <div>
@@ -2048,7 +2048,7 @@
           <form id="fm-add-form" class="bg-[#1c182e] border border-[#4c436b] rounded p-3.5 space-y-2">
             <div class="text-xs font-bold text-[#fde68a]">➕ 用帳號 ID 發送好友邀請（需對方同意才會成為好友）</div>
             <div class="flex flex-col sm:flex-row gap-2">
-              <input id="fm-handle-input" type="text" required placeholder="輸入對方 @帳號ID（例：@xiaoqing）" class="flex-1 text-sm bg-[#0f0d1a] border border-[#5a4e7d] text-[#fef3dc] rounded px-3 py-1.5" />
+              <input id="fm-handle-input" type="text" autocapitalize="none" autocorrect="off" spellcheck="false" required placeholder="輸入對方 @帳號ID（例：@xiaoqing）" class="flex-1 text-sm bg-[#0f0d1a] border border-[#5a4e7d] text-[#fef3dc] rounded px-3 py-1.5" />
               <button type="submit" class="px-4 py-1.5 bg-[#d97706] text-[#140e06] text-xs font-bold rpg-btn">發送好友邀請</button>
             </div>
             ${outgoingFR.length ? `<div class="text-[11px] text-[#aba2c4] pt-1">📤 等待對方同意：${outgoingFR.map(r => `${escapeHtml(r.toName)}(${escapeHtml(r.toHandle)})`).join('、')}</div>` : ''}
@@ -2455,5 +2455,261 @@
     // Boot
     syncSessionView();
   </script>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script>
+    // =========================================================
+    // PRODUCTION CLOUD SYNC BRIDGE (CONNECTS SAFARI & iOS PWA TO SERVER + SUPABASE)
+    // =========================================================
+    (function () {
+      const TOKEN_KEY = 'sb_cloud_jwt_token';
+      let cloudAvailable = false;
+      let socket = null;
+      let syncTimer = null;
+
+      function getToken() {
+        try { return localStorage.getItem(TOKEN_KEY) || ''; } catch (e) { return ''; }
+      }
+      function setToken(t) {
+        try { if (t) localStorage.setItem(TOKEN_KEY, t); else localStorage.removeItem(TOKEN_KEY); } catch (e) {}
+      }
+
+      async function api(path, method = 'GET', body = null) {
+        const headers = { 'Content-Type': 'application/json' };
+        const tok = getToken();
+        if (tok) headers['Authorization'] = 'Bearer ' + tok;
+        const res = await fetch(path, {
+          method,
+          headers,
+          body: body ? JSON.stringify(body) : null
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+        return data;
+      }
+
+      function applyCloudPayload(payload) {
+        if (!payload || !payload.user) return;
+        const idx = state.accounts.findIndex(a => a.handle === payload.user.handle);
+        const accObj = Object.assign({ password: '****', online: true, lastSeen: '剛剛' }, payload.user);
+        if (idx >= 0) state.accounts[idx] = Object.assign(state.accounts[idx], accObj);
+        else state.accounts.push(accObj);
+
+        if (Array.isArray(payload.bases)) {
+          payload.bases.forEach(serverBase => {
+            const bi = state.bases.findIndex(b => b.id === serverBase.id);
+            if (bi >= 0) state.bases[bi] = serverBase;
+            else state.bases.push(serverBase);
+          });
+          // Keep bases belonging to this user synced with server
+          const myIds = new Set(payload.bases.map(b => b.id));
+          state.bases = state.bases.filter(b => myIds.has(b.id) || !(b.memberHandles || []).includes(payload.user.handle));
+        }
+
+        if (Array.isArray(payload.incomingFriendRequests) || Array.isArray(payload.outgoingFriendRequests)) {
+          state.friendRequests = [
+            ...(payload.incomingFriendRequests || []),
+            ...(payload.outgoingFriendRequests || [])
+          ];
+        }
+        if (Array.isArray(payload.incomingBaseInvites)) {
+          state.baseInvites = payload.incomingBaseInvites;
+        }
+        state.currentUserHandle = payload.user.handle;
+        if (!state.bases.some(b => b.id === state.activeBaseId) && payload.bases && payload.bases.length > 0) {
+          state.activeBaseId = payload.bases[0].id;
+        }
+        savePersistedDataLocalOnly();
+      }
+
+      const savePersistedDataLocalOnly = window.savePersistedData;
+      let pendingActivityText = '';
+
+      window.savePersistedData = function () {
+        savePersistedDataLocalOnly();
+        if (!cloudAvailable || !getToken() || !state.currentUserHandle) return;
+        const base = getBase();
+        if (!base) return;
+        clearTimeout(syncTimer);
+        const actText = pendingActivityText;
+        pendingActivityText = '';
+        syncTimer = setTimeout(() => {
+          api('/api/bases/' + encodeURIComponent(base.id), 'PUT', {
+            base,
+            activityText: actText || undefined
+          }).catch(() => {});
+        }, 180);
+      };
+
+      const origPushActivity = window.pushBaseActivity;
+      window.pushBaseActivity = function (base, actorName, icon, text, sendSystemAlert) {
+        pendingActivityText = `${icon} ${text}`;
+        origPushActivity(base, actorName, icon, text, sendSystemAlert);
+      };
+
+      function connectSocket(handle) {
+        if (typeof io !== 'function') return;
+        if (socket) { try { socket.disconnect(); } catch (e) {} }
+        socket = io();
+        socket.on('connect', () => {
+          socket.emit('user:online', { handle });
+          const b = getBase();
+          if (b && getCurrentUser()) socket.emit('room:join', { baseId: b.id, handle, name: getCurrentUser().name });
+        });
+        socket.on('presence:update', ({ onlineHandles }) => {
+          const onlineSet = new Set(onlineHandles || []);
+          const u = getCurrentUser();
+          if (u && Array.isArray(u.friends)) {
+            u.friends.forEach(f => { f.online = onlineSet.has(f.handle); });
+          }
+          state.accounts.forEach(a => { a.online = onlineSet.has(a.handle); });
+          if (getCurrentUser()) renderRoom();
+          if (state.activeModal === 'friends') renderActiveModal();
+        });
+        socket.on('base:updated', updatedBase => {
+          const idx = state.bases.findIndex(b => b.id === updatedBase.id);
+          if (idx >= 0) state.bases[idx] = updatedBase;
+          else state.bases.push(updatedBase);
+          savePersistedDataLocalOnly();
+          if (getCurrentUser()) renderRoom();
+          if (state.activeModal && state.activeModal !== 'whiteboard') renderActiveModal();
+        });
+        socket.on('requests:updated', () => {
+          if (!getToken()) return;
+          api('/api/sync').then(p => {
+            applyCloudPayload(p);
+            renderRoom();
+            if (state.activeModal === 'friends' || state.activeModal === 'bases') renderActiveModal();
+          }).catch(() => {});
+        });
+      }
+
+      // Hook Login Form to Server API
+      const loginForm = document.getElementById('auth-login-form');
+      if (loginForm) {
+        loginForm.addEventListener('submit', async e => {
+          if (!cloudAvailable) return;
+          e.stopImmediatePropagation();
+          e.preventDefault();
+          const handle = normalizeHandle(document.getElementById('login-handle').value);
+          const password = document.getElementById('login-password').value;
+          try {
+            const data = await api('/api/auth/login', 'POST', { handle, password });
+            setToken(data.token);
+            setAuthError('');
+            applyCloudPayload(data);
+            syncSessionView();
+            connectSocket(data.user.handle);
+            showToast(`歡迎回來，${data.user.avatar} ${data.user.name}！`);
+          } catch (err) {
+            setAuthError(err.message);
+          }
+        }, true);
+      }
+
+      // Hook Register Form to Server API
+      const regForm = document.getElementById('auth-register-form');
+      if (regForm) {
+        regForm.addEventListener('submit', async e => {
+          if (!cloudAvailable) return;
+          e.stopImmediatePropagation();
+          e.preventDefault();
+          const name = document.getElementById('reg-name').value.trim();
+          const handle = normalizeHandle(document.getElementById('reg-handle').value);
+          const password = document.getElementById('reg-password').value;
+          try {
+            const data = await api('/api/auth/register', 'POST', { name, handle, password, avatar: regSelectedAvatar });
+            setToken(data.token);
+            setAuthError('');
+            applyCloudPayload(data);
+            syncSessionView();
+            connectSocket(data.user.handle);
+            showToast(`⛺ 帳號已永久保存，歡迎 ${name}！`);
+          } catch (err) {
+            setAuthError(err.message);
+          }
+        }, true);
+      }
+
+      // Override loginAs (quick demo login) to authenticate with server too
+      const origLoginAs = window.loginAs;
+      window.loginAs = async function (handle) {
+        if (!cloudAvailable) return origLoginAs(handle);
+        try {
+          const data = await api('/api/auth/login', 'POST', { handle, password: '1234' });
+          setToken(data.token);
+          setAuthError('');
+          applyCloudPayload(data);
+          syncSessionView();
+          connectSocket(data.user.handle);
+          showToast(`歡迎回來，${data.user.avatar} ${data.user.name}！`);
+        } catch (err) {
+          setAuthError('此帳號請使用上方密碼登入');
+        }
+      };
+
+      const origLogout = window.logoutUser;
+      window.logoutUser = function () {
+        setToken('');
+        if (socket) { try { socket.disconnect(); } catch (e) {} socket = null; }
+        origLogout();
+      };
+
+      // Override Friend Request / Base Invite / Join-by-Code helpers when connected to cloud
+      const origSendFR = window.sendFriendRequestByHandle;
+      window.sendFriendRequestByHandle = async function (rawHandle) {
+        if (!cloudAvailable || !getToken()) return origSendFR(rawHandle);
+        try {
+          const data = await api('/api/friends/request', 'POST', { handle: rawHandle });
+          applyCloudPayload(data);
+          renderRoom(); renderActiveModal();
+          showToast('已發送好友邀請，等待對方同意！');
+        } catch (err) { showToast(err.message); }
+      };
+
+      const origSendBI = window.sendBaseInviteToFriend;
+      window.sendBaseInviteToFriend = async function (toHandle) {
+        if (!cloudAvailable || !getToken()) return origSendBI(toHandle);
+        try {
+          const data = await api('/api/bases/' + encodeURIComponent(getBase().id) + '/invite', 'POST', { toHandle });
+          applyCloudPayload(data);
+          renderRoom(); renderActiveModal();
+          showToast('已發送共用基地邀請！');
+        } catch (err) { showToast(err.message); }
+      };
+
+      const origRespondBI = window.respondBaseInvite;
+      window.respondBaseInvite = async function (inviteId, accept) {
+        if (!cloudAvailable || !getToken()) return origRespondBI(inviteId, accept);
+        try {
+          const data = await api('/api/bases/invites/respond', 'POST', { inviteId, accept });
+          applyCloudPayload(data);
+          renderRoom(); renderActiveModal();
+          showToast(accept ? '✅ 已同意加入共用基地！' : '已婉拒');
+        } catch (err) { showToast(err.message); }
+      };
+
+      // Probe server on startup & auto-restore session in both Safari and iOS Home Screen PWA!
+      fetch('/api/push/vapid-public-key')
+        .then(r => r.ok ? r.json() : null)
+        .then(async info => {
+          if (!info || !info.publicKey) return;
+          cloudAvailable = true;
+          const tok = getToken();
+          if (tok) {
+            try {
+              const syncData = await api('/api/sync');
+              applyCloudPayload(syncData);
+              syncSessionView();
+              connectSocket(syncData.user.handle);
+            } catch (e) {
+              setToken('');
+            }
+          }
+        })
+        .catch(() => {});
+    })();
+  </script>
+
 </body>
 </html>
